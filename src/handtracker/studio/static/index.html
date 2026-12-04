@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="mn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="studio-token" content="__STUDIO_TOKEN__">
+<title>Дохио орчуулагч</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600&family=Unbounded:wght@500;700&display=swap">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+    <span class="brand-name" data-i18n="brand">Дохио орчуулагч</span>
+  </div>
+  <div class="status" role="status" aria-live="polite">
+    <span id="st-camera" class="pill">…</span>
+    <span id="st-dict" class="pill">…</span>
+  </div>
+  <div class="lang" role="group" aria-label="Language">
+    <button type="button" data-lang="mn" aria-pressed="true">МН</button>
+    <button type="button" data-lang="en" aria-pressed="false">EN</button>
+  </div>
+</header>
+
+<main class="page">
+  <section id="translator" class="translator" data-dir="text-to-sign" aria-label="Translator">
+    <div class="tabs">
+      <div class="side from">
+        <span id="lang-from" class="tab active" data-i18n="langMongolian">Монгол хэл</span>
+      </div>
+      <button id="swap" class="swap" type="button" data-i18n-label="swap" aria-label="Чиглэл солих">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 8h13m0 0-3.5-3.5M17 8l-3.5 3.5M20 16H7m0 0 3.5-3.5M7 16l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <div class="side to">
+        <span id="lang-to" class="tab active" data-i18n="langSign">Монгол дохионы хэл</span>
+        <div id="view-toggle" class="segmented" role="group" data-i18n-label="viewLabel" aria-label="Харагдац">
+          <button type="button" data-view="skeleton" aria-pressed="true" data-i18n="viewSkeleton">Араг яс</button>
+          <button type="button" data-view="video" aria-pressed="false" data-i18n="viewVideo">Бичлэг</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="panes">
+      <!-- text -> sign: input -->
+      <form id="say" class="pane pane-text" data-dir-pane="text-to-sign">
+        <label for="say-text" class="sr-only" data-i18n="sayLabel">Монгол өгүүлбэр</label>
+        <textarea id="say-text" maxlength="500" data-i18n-placeholder="sayPlaceholder"></textarea>
+        <button id="btn-clear-text" class="icon-btn clear-text" type="button" hidden data-i18n-label="clear" aria-label="Арилгах">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+        <div class="pane-foot">
+          <button id="btn-mic" class="icon-btn mic" type="button" aria-pressed="false" data-i18n-label="listen" aria-label="Сонсох">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </button>
+          <button id="btn-read-text" class="icon-btn" type="button" data-i18n-label="readAloud" aria-label="Чангаар унших">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </button>
+          <span id="mic-note" class="foot-note"></span>
+          <span id="counter" class="counter">0 / 500</span>
+          <button class="btn primary" type="submit" data-i18n="showSigns">Дохио болгох</button>
+        </div>
+      </form>
+
+      <!-- text -> sign: output -->
+      <div class="pane pane-sign" data-dir-pane="text-to-sign">
+        <div class="stage-out">
+          <canvas id="skeleton" width="960" height="720" aria-hidden="true"></canvas>
+          <video id="video" playsinline muted preload="auto" hidden></video>
+          <p id="out-empty" class="out-empty" data-i18n="playerEmpty"></p>
+          <div class="out-caption">
+            <span id="cap-word" class="cap-word"></span>
+            <a id="cap-link" class="cap-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="openSource">mnsl.mn дээр нээх</a>
+          </div>
+          <div class="progress" aria-hidden="true"><span id="progress"></span></div>
+        </div>
+        <div id="gloss" class="gloss" aria-label="Sign sequence"></div>
+        <div class="pane-foot">
+          <button id="btn-prev" class="icon-btn" type="button" data-i18n-label="prev" aria-label="Өмнөх">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M15 5 8 12l7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button id="btn-play" class="icon-btn" type="button" data-i18n-label="replay" aria-label="Дахин">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v3.7h3.7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button id="btn-next" class="icon-btn" type="button" data-i18n-label="next" aria-label="Дараах">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <label class="inline"><span data-i18n="speed">Хурд</span>
+            <select id="speed">
+              <option value="0.5">0.5×</option>
+              <option value="0.75">0.75×</option>
+              <option value="1" selected>1×</option>
+              <option value="1.25">1.25×</option>
+            </select>
+          </label>
+          <label class="toggle"><input id="loop" type="checkbox"> <span data-i18n="loop">Давтах</span></label>
+        </div>
+      </div>
+
+      <!-- sign -> text: input -->
+      <div class="pane pane-camera" data-dir-pane="sign-to-text">
+        <figure class="stage-in">
+          <img id="stream" alt="" width="960" height="540">
+          <div id="stage-empty" class="stage-empty" data-i18n="connecting">Камер холбогдож байна…</div>
+          <span id="capture" class="capture" hidden><span class="dot" aria-hidden="true"></span><span data-i18n="capturing">Дохио бичиж байна…</span></span>
+          <p id="framing" class="framing" hidden></p>
+        </figure>
+        <div class="guess-head">
+          <span class="guess-title" data-i18n="guessesTitle">Таамаг</span>
+          <span id="lexicon-note" class="foot-note"></span>
+        </div>
+        <ol id="guesses" class="guesses" aria-live="polite"></ol>
+      </div>
+
+      <!-- sign -> text: output -->
+      <div class="pane pane-output" data-dir-pane="sign-to-text">
+        <div id="practice" class="practice" hidden>
+          <p class="practice-now"><span id="practice-pos" class="practice-pos"></span><span id="practice-label" class="practice-label"></span></p>
+          <video id="practice-video" playsinline muted loop autoplay></video>
+          <p class="foot-note" data-i18n="practiceHow"></p>
+          <div class="row">
+            <button id="btn-practice-prev" class="btn" type="button" data-i18n="prev">Өмнөх</button>
+            <button id="btn-practice-next" class="btn" type="button" data-i18n="skip">Алгасах</button>
+            <button id="btn-practice-stop" class="btn" type="button" data-i18n="practiceStop">Дуусгах</button>
+          </div>
+        </div>
+        <p id="words" class="words" data-empty="" aria-live="polite"></p>
+        <p id="practice-message" class="foot-note practice-message"></p>
+        <div class="pane-foot">
+          <button id="btn-speak" class="icon-btn" type="button" data-i18n-label="readAloud" aria-label="Чангаар унших">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </button>
+          <button id="btn-copy" class="icon-btn" type="button" data-i18n-label="copy" aria-label="Хуулах">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15.5 8V6a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2H8" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+          </button>
+          <label class="toggle"><input id="auto-speak" type="checkbox" checked> <span data-i18n="autoSpeak">Автоматаар унших</span></label>
+          <span class="spacer"></span>
+          <button id="btn-undo" class="btn" type="button" data-i18n="undo">Буцаах</button>
+          <button id="btn-clear" class="btn" type="button" data-i18n="clear">Арилгах</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <p class="disclaimer" data-i18n="credit"></p>
+
+  <div id="dict-box" class="dict-box" hidden>
+    <p id="dict-message" class="foot-note"></p>
+    <button id="btn-dict" class="btn" type="button" data-i18n="downloadDict">Толь бичиг татах</button>
+  </div>
+
+  <section class="extras">
+    <details id="hands-panel" class="drawer" open>
+      <summary data-i18n="fingerLayouts">Хурууны байрлал</summary>
+      <div id="hands" class="hands">
+        <p id="hands-empty" class="hands-empty" data-i18n="noHands"></p>
+      </div>
+    </details>
+
+    <details id="settings" class="drawer">
+      <summary data-i18n="settings">Тохиргоо ба дасгал</summary>
+      <div class="drawer-body">
+        <div class="row">
+          <label class="inline"><span data-i18n="scope">Хайх хүрээ</span><select id="scope"></select></label>
+          <button id="btn-practice" class="btn" type="button" data-i18n="practiceStart">Энэ хүрээгээр дасгал хийх</button>
+        </div>
+        <div class="row">
+          <label class="toggle"><input id="auto-add" type="checkbox" checked> <span data-i18n="autoAdd">Итгэлтэй бол нэмэх</span></label>
+          <label class="toggle"><input id="left-handed" type="checkbox"> <span data-i18n="leftHanded">Зүүн гараар дохиолно</span></label>
+          <label class="inline"><span data-i18n="voice">Хоолой</span><select id="voice"></select></label>
+        </div>
+        <p id="voice-note" class="foot-note" hidden></p>
+        <p id="model-note" class="foot-note" hidden data-i18n="noModel"></p>
+      </div>
+    </details>
+
+    <details id="train" class="drawer">
+      <summary><span data-i18n="teach">Дохио сургах</span> <span id="train-model" class="pill"></span></summary>
+      <div class="drawer-body">
+        <p class="foot-note" data-i18n="teachIntro"></p>
+        <div class="train-grid">
+          <div class="train-controls">
+            <label><span data-i18n="session">Сесс</span>
+              <input id="session" type="text" pattern="[A-Za-z0-9_\-]{1,40}" autocomplete="off" spellcheck="false">
+            </label>
+            <label><span data-i18n="sign">Дохио</span>
+              <select id="label"></select>
+            </label>
+            <form id="add-word" class="add-word">
+              <label for="add-text" data-i18n="addWord">Толь бичгээс үг нэмэх</label>
+              <div class="row">
+                <input id="add-text" type="text" list="add-list" autocomplete="off">
+                <datalist id="add-list"></datalist>
+                <button class="btn" type="submit" data-i18n="add">Нэмэх</button>
+              </div>
+            </form>
+            <div class="row">
+              <button id="btn-record" class="btn record" type="button"><span class="dot" aria-hidden="true"></span><span data-i18n="record">Бичих (R)</span></button>
+              <span id="ready" class="ready"></span>
+            </div>
+            <p id="record-message" class="foot-note" aria-live="polite"></p>
+          </div>
+          <figure class="reference">
+            <video id="ref-video" playsinline muted loop autoplay></video>
+            <figcaption id="ref-caption" class="foot-note"></figcaption>
+          </figure>
+        </div>
+        <div class="table-wrap"><table id="counts"></table></div>
+        <div class="row">
+          <label class="inline"><span data-i18n="holdout">Шалгах сесс</span><select id="holdout"></select></label>
+          <button id="btn-train" class="btn primary" type="button" data-i18n="train">Сургах</button>
+        </div>
+        <p id="train-message" class="foot-note" aria-live="polite"></p>
+      </div>
+    </details>
+  </section>
+</main>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

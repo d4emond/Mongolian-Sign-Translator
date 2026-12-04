@@ -1,0 +1,34 @@
+# Gesture -> command bindings.
+#
+# Commands are DISARMED at startup: matching events are only logged in the
+# terminal. Press C in the app (or start with --commands) to arm them.
+# On macOS, sending keys/clicks needs Accessibility permission for the app you
+# launch from: System Settings > Privacy & Security > Accessibility.
+#
+# Gesture names:
+#   poses:   open_palm fist point peace thumbs_up pinch ok
+#   holds:   <pose>_hold   (fires once after holding ~0.8 s)
+#   swipes:  swipe_left swipe_right swipe_up swipe_down   (screen directions)
+#   pinch:   pinch_down pinch_up   (thumb + index press / release, with hysteresis)
+#
+# Actions:
+#   key:    { action: key, keys: [cmd, shift, "4"] }   pynput key names or single characters
+#   click:  { action: click, button: left, count: 1 }
+#   scroll: { action: scroll, amount: -3 }             negative = down
+#   shell:  { action: shell, cmd: "say hello" }        run without a shell (no pipes/globs)
+#   log:    { action: log }                            just print it
+#
+# Options on any binding:
+#   hand: Left | Right      only fire for that hand
+#   cooldown_ms: 1000       minimum time between firings
+
+bindings:
+  swipe_left:     { action: key, keys: [left] }         # previous slide / track back
+  swipe_right:    { action: key, keys: [right] }        # next slide
+  swipe_up:       { action: scroll, amount: 5 }
+  swipe_down:     { action: scroll, amount: -5 }
+  thumbs_up:      { action: key, keys: [space], cooldown_ms: 1500 }   # play / pause
+  fist_hold:      { action: log }
+  open_palm_hold: { action: log }
+  # peace:        { action: shell, cmd: "say peace" }
+  # pinch:        { action: click }
