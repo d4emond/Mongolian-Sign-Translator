@@ -13,10 +13,9 @@ A webcam translator between Mongolian Sign Language (MSL) and spoken Mongolian:
   Inflected words map to their dictionary stem, numbers are composed (345 = 300 + 40 + 5), and names
   or unknown words are fingerspelled letter by letter.
 
-This standalone edition starts from TariatiinEserguu/Hand-tracker at commit
+This standalone edition starts from tejuaee/Hand-tracker at commit
 `6751036d34bdf24b4f65f92e5bffb16b7f852ba9`. The hand tracker and gesture controller
 were authored by tejuaee. The original copyright notice and MIT license are included.
-[Source fork](https://github.com/TariatiinEserguu/Hand-tracker) ·
 [Upstream tracker](https://github.com/tejuaee/Hand-tracker) · [License](LICENSE)
 
 ## Install and start
@@ -333,7 +332,7 @@ python -m handtracker.replay tests/fixtures/open_then_swipe.mp4 --expect    # PA
 
 ## Roadmap
 
-See [PLAN.md](PLAN.md). Ideas and PRs welcome: two-hand gestures, a cursor mode, Windows support.
+Ideas and PRs welcome: two-hand gestures, a cursor mode, Windows support.
 
 ## Contributing
 
