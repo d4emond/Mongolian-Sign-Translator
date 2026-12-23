@@ -1,4 +1,7 @@
-"""Hand rig topology: the 21 MediaPipe landmarks, named after hand anatomy.
+"""Hand rig topology: 21 points named after hand anatomy.
+
+The points are estimated from the hand's outline (vision/rig.py): the wrist and visible fingertips are
+measured, the joints between them follow from typical hand proportions.
 
 This is the single source of truth for joint indices and bones. Every other
 module (rendering, features, gestures) should refer to these names instead of

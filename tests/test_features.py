@@ -60,16 +60,18 @@ def test_angles_rotation_invariant(fist):
 
 
 def test_palm_facing_camera_and_away(open_hand):
-    assert ft.palm_facing(ft.palm_normal(open_hand, True)) == "camera"
-    # Spin 180 degrees around the vertical axis: back of the hand to the camera.
+    # The thumb is on the left of the picture: the palm of a left hand or the back of a right one.
+    assert ft.palm_facing(ft.palm_normal(open_hand, False)) == "camera"
+    assert ft.palm_facing(ft.palm_normal(open_hand, True)) == "away"
+    # Spin 180 degrees around the vertical axis: the other side of the same hand.
     spin = np.diag([-1.0, 1.0, -1.0])
-    assert ft.palm_facing(ft.palm_normal(open_hand @ spin.T, True)) == "away"
+    assert ft.palm_facing(ft.palm_normal(open_hand @ spin.T, False)) == "away"
 
 
-def test_palm_facing_handles_mirrored_left_label(open_hand):
-    # In a mirrored frame, right-hand geometry belongs to the person's left hand.
-    hand = _hand(open_hand, handedness="Left", mirrored=True)
-    assert hand.geometrically_right
+def test_palm_facing_in_a_mirrored_frame(open_hand):
+    # A mirrored frame shows the palm of a real right hand with its thumb on the left.
+    hand = _hand(open_hand, handedness="Right", mirrored=True)
+    assert not hand.geometrically_right
     assert ft.compute(hand, Config()).palm_facing == "camera"
 
 

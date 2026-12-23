@@ -1,100 +1,197 @@
-"""Landmark detection with MediaPipe's HandLandmarker (Section 3).
+"""Hand detection with classical computer vision: colour, background, contours and geometry.
 
-Returns plain numpy-based objects so the rest of the app never touches
-MediaPipe types.
+Nothing here is trained. `HandDetector` finds skin- or glove-coloured blobs, sets the head aside, measures
+each remaining blob (vision/contours.py) and fills in an estimated 21-point rig (vision/rig.py), so the
+rest of the app can keep working with named joints.
+
+What a silhouette cannot show stays unknown: overlapping fingers, joints inside the palm and true depth.
+`DetectedHand.geometry` holds what was actually seen.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any
 
-import cv2
-import mediapipe as mp
 import numpy as np
-from mediapipe.tasks.python import BaseOptions, vision
+
+from .vision.contours import Outline, measure, outline
+from .vision.head import HeadLocator
+from .vision.rig import build_rig
+from .vision.segmentation import Box, HandSegmenter, Segmented, components
+from .vision.types import DetectedHead, HandGeometry, SegmentationSettings
+
+__all__ = ["DetectedHand", "DetectedHead", "HandDetector", "HandGeometry", "SegmentationSettings"]
+
+MEMORY_MS = 600  # a hand seen again within this time keeps its left/right label
+MEMORY_DISTANCE = 0.22  # in frame heights
+MIN_SOLIDITY = 0.42  # ragged blobs (hair, patterned cloth) are emptier than any hand
 
 
 @dataclass
 class DetectedHand:
     image_pts: np.ndarray  # (21, 3): x, y in 0..1 of the frame; z relative depth (smaller = closer)
-    world_pts: np.ndarray  # (21, 3): metres, origin near the hand's centre
+    world_pts: np.ndarray  # (21, 3): metre-like units, wrist to middle knuckle = 0.092
     handedness: str  # "Left" or "Right": the person's real hand
-    score: float
+    score: float  # 0..1: how cleanly the outline could be measured
+    geometry: HandGeometry | None = None
+
+
+@dataclass
+class _Seen:
+    center: np.ndarray  # aspect-true
+    handedness: str
+    ts: int
 
 
 class HandDetector:
-    """Wraps one or two HandLandmarkers.
-
-    MediaPipe re-runs its (slow) palm detector every frame until it has found
-    `num_hands` hands. With max_hands=2 and one hand in view that roughly
-    doubles the cost. So when max_hands > 1 we track with a 1-hand landmarker
-    and run the multi-hand one every `scan_interval` frames; once it sees more
-    than one hand we use it every frame until a hand leaves.
-    """
+    """Finds up to `max_hands` hands per frame. Keeps only a background and short position memory."""
 
     def __init__(
         self,
-        model_path: Path,
+        settings: SegmentationSettings | None = None,
         max_hands: int = 2,
-        min_detection_confidence: float = 0.6,
-        min_presence_confidence: float = 0.5,
-        min_tracking_confidence: float = 0.5,
         mirrored_input: bool = True,
-        scan_interval: int = 10,
-        landmarker_factory: Callable[[int], Any] | None = None,
     ) -> None:
-        """`landmarker_factory(num_hands)` replaces MediaPipe landmarker creation (for tests)."""
-        model_path = Path(model_path)
-        if landmarker_factory is None and not model_path.exists():
-            raise FileNotFoundError(f"Model not found at {model_path}. Run scripts/download_model.sh first.")
+        self._segmenter = HandSegmenter(settings)
+        self._heads = HeadLocator()
+        self._memory: list[_Seen] = []
+        self.max_hands = max(1, max_hands)
+        self.mirrored_input = mirrored_input  # the frame is a mirror image (selfie view)
+        self.head: DetectedHead | None = None
+        self.mask: np.ndarray | None = None
 
-        def make(num_hands: int) -> Any:
-            if landmarker_factory is not None:
-                return landmarker_factory(num_hands)
-            options = vision.HandLandmarkerOptions(
-                base_options=BaseOptions(model_asset_path=str(model_path)),
-                running_mode=vision.RunningMode.VIDEO,
-                num_hands=num_hands,
-                min_hand_detection_confidence=min_detection_confidence,
-                min_hand_presence_confidence=min_presence_confidence,
-                min_tracking_confidence=min_tracking_confidence,
-            )
-            return vision.HandLandmarker.create_from_options(options)
+    # ---- settings -------------------------------------------------------
 
-        self._single = make(1)
-        self._multi: Any | None = make(max_hands) if max_hands > 1 else None
-        self._scan_interval = max(1, scan_interval)
-        self._frame = 0
-        self._multi_active = False
-        # MediaPipe labels handedness assuming a mirrored (selfie) image. If the
-        # frame isn't mirrored, its labels come out swapped.
-        self.mirrored_input = mirrored_input
+    @property
+    def settings(self) -> SegmentationSettings:
+        return self._segmenter.settings
 
     @property
     def mode(self) -> str:
-        return "multi" if self._multi_active else "single"
+        return self.settings.mode
+
+    def configure(self, settings: SegmentationSettings) -> None:
+        """Use new settings from the next frame on."""
+        old = self.settings
+        self._segmenter.settings = settings
+        if (old.process_width, old.mode) != (settings.process_width, settings.mode):
+            self._segmenter.background.reset()
+            self._heads.reset()
+
+    def calibrate(self, frame_bgr: np.ndarray, target: str = "skin", box: Box | None = None) -> bool:
+        """Take the skin or glove colour from a box in the frame. False if the box shows no clear colour."""
+        done = self._segmenter.calibrate(frame_bgr, target, box)
+        if done:
+            self.reset_background()
+        return done
+
+    def reset_background(self) -> None:
+        self._segmenter.background.reset()
+
+    # ---- per frame ------------------------------------------------------
 
     def detect(self, frame_bgr: np.ndarray, timestamp_ms: int) -> list[DetectedHand]:
-        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-        image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+        seg = self._segmenter.split(frame_bgr, timestamp_ms)
+        if seg is None:
+            self.head, self.mask = None, None
+            return []
+        self.head = self._heads.update(seg.skin, seg.frame, timestamp_ms)
+        h, w = seg.skin.shape
+        face = self._heads.occupied(self.head, w, h)
+        head_area = self._heads.region(seg.skin.shape, face)
+        found = self._outlines(seg, head_area, face)
+        aspect = w / h
+        labels = self._handedness(
+            [o.position / h for o, _side in found], [side for _o, side in found], aspect, timestamp_ms
+        )
+        hands = []
+        used = np.zeros(seg.skin.shape, np.uint8)
+        for (shape, _side), label in zip(found, labels, strict=True):
+            shape.paste(used)
+            hand = self._measure(shape, label, aspect)
+            if hand is not None:
+                hands.append(hand)
+        self.mask = used
+        self._segmenter.learn(seg, used | head_area)
+        return hands
 
-        if self._multi is None:
-            result = self._single.detect_for_video(image, timestamp_ms)
-        elif self._multi_active or self._frame % self._scan_interval == 0:
-            result = self._multi.detect_for_video(image, timestamp_ms)
-            self._multi_active = len(result.hand_landmarks) > 1
+    def _outlines(
+        self, seg: Segmented, head_area: np.ndarray, face: DetectedHead | None
+    ) -> list[tuple[Outline, str | None]]:
+        """Hand-like blobs, largest first, with the glove's hand when the colour tells."""
+        s = self.settings
+        masks: list[tuple[np.ndarray, str | None]] = []
+        if s.mode == "glove":
+            for glove, mask in seg.gloves.items():
+                masks += [(blob, glove) for blob in components(mask, s.min_area, s.max_area)[:1]]
         else:
-            result = self._single.detect_for_video(image, timestamp_ms)
-        self._frame += 1
-        return to_detected_hands(result, self.mirrored_input)
+            free = np.where(head_area > 0, 0, seg.hands).astype(np.uint8)
+            masks += [(blob, None) for blob in components(free, s.min_area, s.max_area)]
+        out: list[tuple[Outline, str | None]] = []
+        for blob, side in masks:
+            if side is None and face is not None and _is_head_remnant(blob, face):
+                continue
+            shape = outline(blob)
+            if shape is not None:
+                out.append((shape, side))
+            if len(out) >= self.max_hands:
+                break
+        return out
+
+    def _measure(self, shape: Outline, label: str, aspect: float) -> DetectedHand | None:
+        # With the palm to the camera and fingers up, a right hand shows its thumb on the right of an
+        # unmirrored picture. That is the expected side; a clearly visible thumb overrules it.
+        expected = 1 if (label == "Right") != self.mirrored_input else -1
+        measured = measure(shape, expected)
+        if measured is None:
+            return None
+        geometry, side = measured
+        if geometry.solidity < MIN_SOLIDITY:
+            return None
+        image, world = build_rig(geometry, aspect, side, palm_to_camera=side == expected)
+        return DetectedHand(image, world, label, _quality(shape, geometry), geometry)
+
+    def _handedness(
+        self, centers: list[np.ndarray], known: list[str | None], aspect: float, ts: int
+    ) -> list[str]:
+        """Left/right per hand: glove colour, then recent position, then side of the body."""
+        self._memory = [m for m in self._memory if ts - m.ts <= MEMORY_MS]
+        labels: list[str | None] = list(known)
+        free = list(self._memory)
+        pairs = sorted(
+            (float(np.linalg.norm(c - m.center)), i, j)
+            for i, c in enumerate(centers)
+            for j, m in enumerate(free)
+            if labels[i] is None
+        )
+        taken: set[int] = set()
+        for distance, i, j in pairs:
+            if distance <= MEMORY_DISTANCE and labels[i] is None and j not in taken:
+                labels[i] = free[j].handedness
+                taken.add(j)
+        middle = float(self.head.center[0] if self.head is not None else 0.5) * aspect
+        if len(centers) == 2 and labels[0] == labels[1]:
+            labels = [None, None]
+        if len(centers) == 2 and None in labels:
+            if labels == [None, None]:
+                first = 0 if centers[0][0] <= centers[1][0] else 1
+                labels[first], labels[1 - first] = self._side(-1.0), self._side(1.0)
+            else:
+                i = labels.index(None)
+                labels[i] = "Left" if labels[1 - i] == "Right" else "Right"
+        out = [label or self._side(float(c[0]) - middle) for label, c in zip(labels, centers, strict=True)]
+        seen = [_Seen(c, label, ts) for c, label in zip(centers, out, strict=True)]
+        kept = {m.handedness for m in seen}
+        self._memory = seen + [m for m in self._memory if m.handedness not in kept]
+        return out
+
+    def _side(self, offset: float) -> str:
+        """The hand on this side of the body: a right hand is left of the head unless mirrored."""
+        return "Right" if (offset < 0) != self.mirrored_input else "Left"
 
     def close(self) -> None:
-        self._single.close()
-        if self._multi is not None:
-            self._multi.close()
+        self._segmenter.background.reset()
+        self._memory.clear()
 
     def __enter__(self) -> HandDetector:
         return self
@@ -103,129 +200,22 @@ class HandDetector:
         self.close()
 
 
-def to_detected_hands(result: Any, mirrored_input: bool) -> list[DetectedHand]:
-    """Convert a MediaPipe HandLandmarkerResult into plain numpy DetectedHands.
-
-    MediaPipe labels handedness as if the image were a mirrored selfie, so for
-    unmirrored input the labels are swapped back to the person's real hand.
-    """
-    hands: list[DetectedHand] = []
-    for lms, world, handed in zip(
-        result.hand_landmarks, result.hand_world_landmarks, result.handedness, strict=True
-    ):
-        label = handed[0].category_name
-        if not mirrored_input:
-            label = "Left" if label == "Right" else "Right"
-        hands.append(
-            DetectedHand(
-                image_pts=np.array([[p.x, p.y, p.z] for p in lms], dtype=np.float64),
-                world_pts=np.array([[p.x, p.y, p.z] for p in world], dtype=np.float64),
-                handedness=label,
-                score=float(handed[0].score),
-            )
-        )
-    return hands
+def _quality(shape: Outline, geometry: HandGeometry) -> float:
+    """How far the measurement can be trusted: large, complete outlines score highest."""
+    score = float(np.clip(shape.radius / 16.0, 0.3, 1.0))
+    if geometry.touches_edge:
+        score *= 0.7
+    if not shape.has_arm and geometry.finger_count == 0:
+        score *= 0.8  # nothing shows which way the hand points
+    return round(score, 3)
 
 
-@dataclass
-class DetectedFace:
-    center: np.ndarray  # (2,) box centre, x and y in 0..1 of the frame
-    width: float  # box width as a fraction of the frame width
-    keypoints: np.ndarray  # (6, 2): right eye, left eye, nose tip, mouth, right ear, left ear
-    score: float
-
-
-class FaceDetector:
-    """MediaPipe's BlazeFace (short range), used only as a reference point for sign locations.
-
-    `detector_factory()` replaces MediaPipe creation in tests. Returns the largest face.
-    """
-
-    def __init__(
-        self,
-        model_path: Path,
-        min_detection_confidence: float = 0.5,
-        detector_factory: Callable[[], Any] | None = None,
-    ) -> None:
-        model_path = Path(model_path)
-        if detector_factory is not None:
-            self._detector = detector_factory()
-            return
-        if not model_path.exists():
-            raise FileNotFoundError(f"Model not found at {model_path}. Run scripts/download_model.sh first.")
-        options = vision.FaceDetectorOptions(
-            base_options=BaseOptions(model_asset_path=str(model_path)),
-            running_mode=vision.RunningMode.VIDEO,
-            min_detection_confidence=min_detection_confidence,
-        )
-        self._detector = vision.FaceDetector.create_from_options(options)
-
-    def detect(self, frame_bgr: np.ndarray, timestamp_ms: int) -> DetectedFace | None:
-        h, w = frame_bgr.shape[:2]
-        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-        result = self._detector.detect_for_video(
-            mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), timestamp_ms
-        )
-        return to_detected_face(result, w, h)
-
-    def close(self) -> None:
-        self._detector.close()
-
-
-def to_detected_face(result: Any, frame_w: int, frame_h: int) -> DetectedFace | None:
-    best: DetectedFace | None = None
-    for detection in result.detections:
-        box = detection.bounding_box
-        width = box.width / frame_w
-        if best is not None and width <= best.width:
-            continue
-        center = np.array(
-            [(box.origin_x + box.width / 2) / frame_w, (box.origin_y + box.height / 2) / frame_h]
-        )
-        keypoints = np.array([[k.x, k.y] for k in detection.keypoints], dtype=np.float64).reshape(-1, 2)
-        score = float(detection.categories[0].score) if detection.categories else 0.0
-        best = DetectedFace(center, float(width), keypoints, score)
-    return best
-
-
-@dataclass
-class DetectedPose:
-    landmarks: np.ndarray  # (33, 3): x, y in 0..1 of the frame, and visibility 0..1
-
-
-class PoseDetector:
-    """MediaPipe's body pose landmarker (lite): shoulders, arms and hips for the signing skeleton.
-
-    `detector_factory()` replaces MediaPipe creation in tests.
-    """
-
-    def __init__(self, model_path: Path, detector_factory: Callable[[], Any] | None = None) -> None:
-        model_path = Path(model_path)
-        if detector_factory is not None:
-            self._detector = detector_factory()
-            return
-        if not model_path.exists():
-            raise FileNotFoundError(f"Model not found at {model_path}. Run scripts/download_model.sh first.")
-        options = vision.PoseLandmarkerOptions(
-            base_options=BaseOptions(model_asset_path=str(model_path)),
-            running_mode=vision.RunningMode.VIDEO,
-            num_poses=1,
-        )
-        self._detector = vision.PoseLandmarker.create_from_options(options)
-
-    def detect(self, frame_bgr: np.ndarray, timestamp_ms: int) -> DetectedPose | None:
-        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-        result = self._detector.detect_for_video(
-            mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), timestamp_ms
-        )
-        return to_detected_pose(result)
-
-    def close(self) -> None:
-        self._detector.close()
-
-
-def to_detected_pose(result: Any) -> DetectedPose | None:
-    if not result.pose_landmarks:
-        return None
-    points = result.pose_landmarks[0]
-    return DetectedPose(np.array([[p.x, p.y, p.visibility or 0.0] for p in points], dtype=np.float64))
+def _is_head_remnant(blob: np.ndarray, head: DetectedHead) -> bool:
+    """Ears, hairline and collar left over around the removed head: small and hugging it."""
+    h, w = blob.shape
+    width = head.width * w
+    ys, xs = np.nonzero(blob)
+    dx = np.abs(xs - head.center[0] * w) / width
+    dy = (ys - head.center[1] * h) / width
+    near = (dx < 0.95) & (dy > -1.2) & (dy < 1.9)
+    return bool(near.mean() > 0.9 and len(xs) < 0.45 * width * width)

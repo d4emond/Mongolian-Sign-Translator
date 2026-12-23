@@ -1,34 +1,47 @@
-# Contributing to Hand-tracker
+# Contributing
 
 Thanks for helping. This guide gets you from clone to merged PR.
 
 ## Development setup
 
 ```bash
-# From the standalone checkout
 python3 -m venv .venv && source .venv/bin/activate     # Python 3.10+
 pip install -e ".[dev]"
 pre-commit install --hook-type pre-commit --hook-type commit-msg
-./scripts/download_model.sh                              # only needed to run the app
 ```
+
+On Windows, create the environment with `py -3 -m venv .venv`, activate it with
+`.\.venv\Scripts\Activate.ps1`, and run the same `pip` and `pre-commit` commands.
+
+## The one rule: no AI
+
+This project deliberately contains no artificial intelligence or machine learning, at runtime or in its
+tools. Please don't add any, including parts that are easy to miss:
+
+- trained models of any kind, including OpenCV's Haar cascades, HOG people detector and `cv2.dnn`;
+- fitted statistics: `cv2.ml`, k-means, and the MOG2 and KNN background models;
+- cloud speech, translation or vision services, and the browser's speech recognition.
+
+`make audit` checks this. Call results *distance*, *similarity* or *match quality*, never confidence,
+probability or accuracy. If you state how well something works, say how it was measured.
 
 ## Before you open a PR
 
 ```bash
-make check        # ruff lint + format check, mypy, pytest with coverage
+make check        # ruff lint + format check, mypy, no-AI audit, pytest with coverage
 ```
 
-CI runs the same steps on Linux and macOS for Python 3.10–3.12. A PR merges only
+CI runs the same steps on Linux, macOS and Windows for Python 3.10–3.14. A PR merges only
 when CI is green.
 
 ## What makes a good change
 
-- **Tests first for behaviour changes.** Unit tests use synthetic hands from
-  `tests/conftest.py` (`pose("fist")`, `hand_obj(...)`), so no camera or model is
-  needed. Gesture logic should be tested with explicit timestamps, not `sleep`.
-- **Keep the layers separate.** `detector` → `hand` (tracking) → `features` →
-  `gestures` → `commands`. Lower layers never import upper ones, and nothing
-  outside `detector.py` touches MediaPipe types.
+- **Tests first for behaviour changes.** Tests draw hands or build them from numbers (`tests/synthetic.py`,
+  `tests/conftest.py`), so no camera is needed. Test timing with explicit timestamps, not `sleep`.
+- **Keep the layers separate.** `vision` → `detector` → `hand` (tracking) → `features` → `gestures` or
+  `recognition` → `studio`. Lower layers never import upper ones.
+- **Keep it deterministic.** The same frames must give the same result. No randomness outside tests, and
+  a fixed seed there.
 - **Thresholds go in `Config`**, never as literals in the logic.
 - **Type hints on every public function.** `mypy` must pass.
 - **Use `logging`, not `print`,** in library code. CLI entry points may print.

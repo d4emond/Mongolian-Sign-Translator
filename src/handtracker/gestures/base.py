@@ -3,7 +3,7 @@ from __future__ import annotations
 from ..features import HandFeatures
 from ..hand import Hand
 
-Prediction = tuple[str, float] | None  # (label, confidence), or None for "no pose"
+Prediction = tuple[str, float] | None  # (label, match quality 0..1), or None for "no pose"
 
 
 class PoseClassifier:

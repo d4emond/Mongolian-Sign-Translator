@@ -13,23 +13,20 @@ from .events import PINCH, POSE, POSE_HOLD, SWIPE, EventBus, GestureEvent
 from .pinch import PinchState, PinchTracker
 from .rules import RuleClassifier
 from .swipe import SwipeDetector
+from .templates import TemplateClassifier, has_recorded_poses
 
 log = logging.getLogger(__name__)
 
 
 def make_classifier(cfg: Config) -> PoseClassifier:
-    """Pick the pose classifier from cfg.classifier: rules | ml | auto."""
-    if cfg.classifier == "rules":
-        return RuleClassifier(cfg)
-    if cfg.classifier == "ml" or (cfg.classifier == "auto" and cfg.classifier_path.exists()):
-        from .ml import MLClassifier
-
+    """Pick the pose classifier from cfg.classifier: rules | templates | auto."""
+    if cfg.classifier == "templates":
+        return TemplateClassifier(cfg.data_dir, cfg.pose_max_distance)
+    if cfg.classifier == "auto" and has_recorded_poses(cfg.data_dir):
         try:
-            return MLClassifier(cfg.classifier_path, cfg.ml_min_confidence)
-        except Exception as e:
-            if cfg.classifier == "ml":
-                raise
-            log.warning("couldn't load %s (%s); using rules", cfg.classifier_path, e)
+            return TemplateClassifier(cfg.data_dir, cfg.pose_max_distance)
+        except (OSError, ValueError) as e:
+            log.warning("couldn't use the recorded poses (%s); using rules", e)
     return RuleClassifier(cfg)
 
 
@@ -42,7 +39,7 @@ class _HandState:
         self.pinch = PinchTracker(cfg.pinch_press, cfg.pinch_release, cfg.pinch_release_ms)
         self.hand: Hand | None = None
         self.raw: str | None = None
-        self.confidence = 0.0
+        self.quality = 0.0
         self.last_seen_ms = 0
 
 
@@ -74,13 +71,13 @@ class GestureEngine:
             st.last_seen_ms = timestamp_ms
             st.hand = hand
             pred = self.classifier.classify(hand, feats[hand.id])
-            st.raw, st.confidence = pred if pred else (None, 0.0)
+            st.raw, st.quality = pred if pred else (None, 0.0)
 
             for kind, label in st.debouncer.update(st.raw, hand.timestamp_ms):
                 if kind == "start":
-                    events.append(self._event(label, POSE, hand, st.confidence))
+                    events.append(self._event(label, POSE, hand, st.quality))
                 elif kind == "hold":
-                    events.append(self._event(f"{label}_hold", POSE_HOLD, hand, st.confidence))
+                    events.append(self._event(f"{label}_hold", POSE_HOLD, hand, st.quality))
 
             f = feats.get(hand.id)
             if f is not None:
@@ -120,7 +117,7 @@ class GestureEngine:
 
     @staticmethod
     def _event(
-        name: str, kind: str, hand: Hand, conf: float, data: dict[str, Any] | None = None
+        name: str, kind: str, hand: Hand, quality: float, data: dict[str, Any] | None = None
     ) -> GestureEvent:
         return GestureEvent(
             name=name,
@@ -128,6 +125,6 @@ class GestureEngine:
             hand_id=hand.id,
             handedness=hand.handedness,
             timestamp_ms=hand.timestamp_ms,
-            confidence=conf,
+            quality=quality,
             data=data or {},
         )

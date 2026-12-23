@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .vision.types import SegmentationSettings
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 # Colours are BGR (OpenCV order), matched to the reference rig.
@@ -28,16 +30,9 @@ class Config:
     threaded_camera: bool = True  # capture on a background thread, always use the newest frame
     profile: bool = False  # print per-stage timings on exit
 
-    # Detection (Section 3)
-    model_path: Path = PROJECT_ROOT / "models" / "hand_landmarker.task"
+    # Detection: classical segmentation and contour geometry (vision/)
     max_hands: int = 2
-    # With max_hands > 1, track with a fast 1-hand model and scan for more hands every N frames.
-    # MediaPipe re-runs palm detection every frame while it can't find all max_hands hands,
-    # which roughly doubles detection time when only one hand is visible.
-    second_hand_scan_interval: int = 10
-    min_detection_confidence: float = 0.6
-    min_presence_confidence: float = 0.5
-    min_tracking_confidence: float = 0.5
+    segmentation: SegmentationSettings = field(default_factory=SegmentationSettings)
 
     # Rendering (Section 4)
     window_name: str = "Hand Tracking"
@@ -92,9 +87,8 @@ class Config:
     )
 
     # Gestures (Section 7)
-    classifier: str = "auto"  # "rules" | "ml" | "auto" (ml if a trained model exists)
-    classifier_path: Path = PROJECT_ROOT / "models" / "gesture_classifier.joblib"
-    ml_min_confidence: float = 0.7
+    classifier: str = "auto"  # "rules" | "templates" | "auto" (templates if you recorded any poses)
+    pose_max_distance: float = 0.35  # a recorded pose further away than this is not a match
     pinch_max: float = 0.35  # thumb-index tip distance / palm size (pinch / ok poses)
     # pinch_down / pinch_up events (clicks, drags): press below, release above, with a gap
     # between them so fingertips hovering near one threshold can't flicker.

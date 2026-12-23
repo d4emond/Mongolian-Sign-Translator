@@ -1,6 +1,6 @@
-"""Print how many samples each label has.
+"""Print how many recorded pose examples each label has.
 
-Usage: .venv/bin/python scripts/dataset_stats.py [data_dir]
+Usage: python scripts/dataset_stats.py [data_dir]
 """
 
 import sys
