@@ -189,3 +189,24 @@ def test_cli(tmp_path, capsys, monkeypatch):
     assert "[number] 15" in out
     assert mnsl.main(["--index", str(index_path), "search", "хоо"]) == 0
     assert "хоол" in capsys.readouterr().out
+
+
+def test_local_video_needs_a_saved_file(tmp_path):
+    assert mnsl.local_video(tmp_path, 5) is None
+    (tmp_path / "5.mp4").write_bytes(b"x")
+    assert mnsl.local_video(tmp_path, 5) == tmp_path / "5.mp4"
+    (tmp_path / "6.mp4").mkdir()
+    assert mnsl.local_video(tmp_path, 6) is None
+
+
+def test_cli_survives_a_console_without_cyrillic(tmp_path, monkeypatch):
+    import io
+    import sys
+
+    index = {"version": 1, "fetched": "now", "entries": [vars(e) for e in make_dictionary().entries]}
+    path = mnsl.save_index(index, tmp_path / "index.json")
+    buffer = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(buffer, encoding="cp1252"))
+    assert mnsl.main(["--index", str(path), "translate", "хоол"]) == 0
+    sys.stdout.flush()
+    assert b"[word]" in buffer.getvalue()

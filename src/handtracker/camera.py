@@ -57,7 +57,7 @@ def find_camera(max_index: int = 4, warmup_s: float = 2.0) -> int | None:
 class Camera:
     """Yields (frame, timestamp_ms) pairs, one per read, in order.
 
-    Timestamps are strictly increasing, which MediaPipe's VIDEO mode requires.
+    Timestamps are strictly increasing, which the smoothing and motion features rely on.
     `capture` lets tests pass a fake object with read/isOpened/get/set/release.
     """
 
@@ -85,8 +85,8 @@ class Camera:
                 raise CameraError(f"Could not open video file: {video_path}")
             raise CameraError(
                 f"Could not open camera {index}. Check that a camera is connected and that "
-                "this app (Terminal / VS Code) has Camera access in "
-                "System Settings > Privacy & Security > Camera."
+                "this app (terminal or editor) may use it: Settings > Privacy & security > Camera on "
+                "Windows, System Settings > Privacy & Security > Camera on macOS."
             )
 
         if not self._is_file and capture is None:

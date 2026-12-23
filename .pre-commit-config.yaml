@@ -19,3 +19,10 @@ repos:
     hooks:
       - id: conventional-pre-commit
         stages: [commit-msg]
+  - repo: local
+    hooks:
+      - id: no-ai-audit
+        name: no AI or machine learning in the project
+        entry: python scripts/audit_no_ai.py --source-only
+        language: python
+        pass_filenames: false

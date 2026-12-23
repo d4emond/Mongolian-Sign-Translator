@@ -8,12 +8,15 @@ from handtracker.detector import DetectedHand
 from handtracker.gestures import GestureEngine
 from handtracker.gestures.rules import RuleClassifier
 from handtracker.pipeline import Pipeline
+from handtracker.vision.types import DetectedHead
 
 FRAME = np.zeros((48, 64, 3), dtype=np.uint8)
 
 
 class FakeDetector:
-    mode = "single"
+    mode = "skin"
+    head = DetectedHead(np.array([0.5, 0.2]), 0.12)
+    mask = np.zeros((48, 64), dtype=np.uint8)
 
     def __init__(self, world=None):
         self.world = world
@@ -43,6 +46,8 @@ def test_empty_frame_gives_empty_result():
     assert result.feats == {}
     assert result.events == []
     assert result.timestamp_ms == 0
+    assert result.head is FakeDetector.head  # reference point and mask come from the detector
+    assert result.mask is FakeDetector.mask
 
 
 def test_held_pose_produces_one_event_and_stable_id():
@@ -55,6 +60,17 @@ def test_held_pose_produces_one_event_and_stable_id():
         assert set(r.feats) == {h.id for h in r.hands}
     assert [e.name for e in events] == ["fist"]
     assert len(ids) == 1
+
+
+def test_lost_hand_is_carried_but_not_counted_as_seen():
+    pipe, det = make_pipeline(pose("open_palm"))
+    assert len(pipe.process(FRAME, 0).seen) == 1
+    det.world = None
+    result = pipe.process(FRAME, 33)
+    assert [h.coasting for h in result.hands] == [True]
+    assert result.seen == []
+    assert set(result.feats) == {result.hands[0].id}  # still drawable
+    assert pipe.process(FRAME, 1000).hands == []
 
 
 def test_profiler_records_every_stage():

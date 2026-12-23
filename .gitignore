@@ -20,11 +20,9 @@ venv/
 coverage.xml
 htmlcov/
 
-# Project data (models are downloaded, data is recorded locally)
-models/*.task
-models/*.joblib
-models/*.npz
-models/*.tflite
+# Local data: your recorded examples, settings and the dictionary listing. Never published.
+# models/ is no longer used: these patterns only keep files left by old versions out of commits.
+models/
 data/
 *.log
 prof/

@@ -1,4 +1,8 @@
-"""Turn landmarks into numbers that describe a pose (Section 6)."""
+"""Turn a hand's 21 points into numbers that describe its pose (Section 6).
+
+The points are a rig estimated from the outline, so bends are estimates too: a finger that points at
+the camera looks the same as a folded one.
+"""
 
 from __future__ import annotations
 
@@ -66,11 +70,14 @@ def pinch_distances(pts: np.ndarray) -> dict[str, float]:
 
 
 def palm_normal(world_pts: np.ndarray, geometrically_right: bool) -> np.ndarray:
-    """Unit vector pointing out of the palm, in camera space (x right, y down, z away from camera)."""
+    """Unit vector pointing out of the palm, in camera space (x right, y down, z away from camera).
+
+    Seen from the front with the fingers up, the palm of a right hand has its thumb on the right.
+    """
     u = world_pts[sk.INDEX_MCP] - world_pts[sk.WRIST]
     v = world_pts[sk.PINKY_MCP] - world_pts[sk.WRIST]
     n = np.cross(u, v)
-    if geometrically_right:
+    if not geometrically_right:
         n = -n
     norm = np.linalg.norm(n)
     return n / norm if norm > 1e-12 else n
@@ -112,7 +119,7 @@ FEATURE_VECTOR_SIZE = sk.NUM_LANDMARKS * 3 + len(sk.FLEXION_JOINTS)  # 63 + 15 =
 
 
 def vector(hand: Hand) -> np.ndarray:
-    """Fixed-length pose descriptor for ML: normalized coords + flexion angles scaled to 0..1."""
+    """Fixed-length pose descriptor for template matching: normalized coords + flexion angles / 180."""
     return np.concatenate(
         [
             hand.normalized().ravel(),
