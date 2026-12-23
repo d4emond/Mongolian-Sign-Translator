@@ -52,12 +52,11 @@ def parse_args(argv: Sequence[str] | None = None) -> Config:
         "--no-thread", action="store_true", help="capture on the main thread (default: background thread)"
     )
     p.add_argument("--profile", action="store_true", help="print per-stage timings on exit")
-    p.add_argument("--model", type=Path, help="path to hand_landmarker.task")
     p.add_argument(
         "--classifier",
-        choices=["auto", "rules", "ml"],
+        choices=["auto", "rules", "templates"],
         default="auto",
-        help="pose classifier (auto = trained model if present, else rules)",
+        help="pose classifier (auto = your recorded poses if there are any, else rules)",
     )
     p.add_argument("--gestures", type=Path, help="gesture bindings file (default gestures.yaml)")
     p.add_argument("--commands", action="store_true", help="start with commands armed")
@@ -82,8 +81,6 @@ def parse_args(argv: Sequence[str] | None = None) -> Config:
         classifier=a.classifier,
         commands_armed=a.commands,
     )
-    if a.model:
-        cfg.model_path = a.model
     if a.gestures:
         cfg.commands_path = a.gestures
     return cfg
@@ -194,7 +191,7 @@ class App:
 
     def _on_event(self, ev: GestureEvent) -> None:
         self.banner.show(ev)
-        log.info("%s hand#%d %s conf=%.2f", ev.name, ev.hand_id, ev.handedness, ev.confidence)
+        log.info("%s hand#%d %s match=%.2f", ev.name, ev.hand_id, ev.handedness, ev.quality)
 
     # ---- per frame ------------------------------------------------------
 
@@ -270,7 +267,7 @@ def run(cfg: Config) -> int:
 
     try:
         pipeline = Pipeline(cfg, mirrored=cfg.mirror)
-    except FileNotFoundError as e:
+    except (OSError, ValueError) as e:
         camera.release()
         log.error("%s", e)
         return 1
@@ -375,10 +372,14 @@ def main(argv: Sequence[str] | None = None) -> None:
         from .studio.app import main as studio_main
 
         sys.exit(studio_main(args[1:]))
-    if args[:1] == ["lexicon"]:
-        from .lexicon import main as lexicon_main
+    if args[:1] == ["templates"]:
+        from .recognition.cli import main as templates_main
 
-        sys.exit(lexicon_main(args[1:]))
+        sys.exit(templates_main(args[1:]))
+    if args[:1] == ["lexicon"]:
+        message = "`handtracker lexicon` was replaced by `handtracker templates`: record your own signs."
+        print(message, file=sys.stderr)
+        sys.exit(2)
     if args[:1] == ["dictionary"]:
         from .mnsl import main as dictionary_main
 

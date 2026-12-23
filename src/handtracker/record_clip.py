@@ -1,6 +1,6 @@
 """Record a short test clip for replay checks (Section 9).
 
-    .venv/bin/python -m handtracker.record_clip tests/fixtures/open_then_swipe.mp4 --seconds 8
+    python -m handtracker.record_clip tests/fixtures/open_then_swipe.mp4 --seconds 8
 
 Shows a mirrored preview with a 3-second countdown, then saves the raw
 (unmirrored) frames. Afterwards create the expected result with

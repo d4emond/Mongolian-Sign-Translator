@@ -6,7 +6,52 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added
+### AI and machine learning removed
+
+The app no longer contains or downloads any trained model, and it uses no cloud service. This changes how
+it works and what it can do: read [docs/LIMITATIONS.md](docs/LIMITATIONS.md) before upgrading.
+
+**Removed**
+- MediaPipe hand, face and body models, and `scripts/download_model.sh`.
+- scikit-learn, joblib, `python -m handtracker.train` and the trained pose classifier.
+- Browser speech recognition and the microphone button. Text is typed.
+- Online voices for reading aloud. Only voices installed on the computer are offered.
+- Google Fonts. The page uses the system's own fonts.
+- `handtracker lexicon`, which downloaded every dictionary video and built sign templates from them, and
+  the skeleton view made from those videos. Dictionary videos are now only played, never analysed.
+- `python -m handtracker.signs` and the "train" step for taught signs.
+
+**Added**
+- Hand detection with colour segmentation, a running-average background, contours, convexity defects and
+  palm geometry (`vision/`), with an optional coloured-glove mode and colour calibration.
+- Two-hand tracking that uses position, outline shape and movement, and bridges short losses.
+- Sign recognition by dynamic time warping against examples you record (`recognition/`), with a distance
+  threshold, the five closest signs and manual correction.
+- Template Manager: record, view, compare and delete examples, grouped by sign and session. Examples are
+  JSON files, described in [docs/TEMPLATE_FORMAT.md](docs/TEMPLATE_FORMAT.md).
+- Settings page: camera, mirror, sensitivity, segmentation, thresholds and offline mode.
+- Offline mode, and playback of dictionary videos you saved yourself in `data/mnsl/videos/`.
+- `scripts/audit_no_ai.py` (`make audit`), which fails if AI or machine learning comes back.
+- Windows support: `scripts/dev.ps1`, the Makefile and CI. Python 3.13 and 3.14.
+
+**Changed**
+- `opencv-python` 5.1 or newer is required. The 4.x packages bundled trained cascade files.
+- The gesture controller's own-pose recording is matched by distance instead of a trained classifier.
+  `--classifier ml` is now `--classifier templates`.
+- `scripts/dev.sh` and `make dev` start the studio when no command is given.
+
+**Upgrading**
+- Files in `models/`, `data/lexicon/` and `data/signs/` are no longer read, except your word list
+  (`data/signs/vocabulary.txt`). They are not deleted, and you can remove them. Their numbers describe a
+  different kind of tracking and can't be converted, so record your examples again.
+- `data/mnsl/index.json` (the dictionary listing) still works.
+
+### Before the AI removal
+
+These notes describe work from earlier in this development cycle. Parts about speech input, dictionary
+video templates, the skeleton view, face and body models, and training no longer apply.
+
+#### Added
 - `handtracker studio`: a two-way Mongolian Sign Language studio in the browser. Sign → speech
   shows the colour-per-finger rig, a live finger-layout card per hand and the recognized sign,
   and reads new words aloud with the browser's Mongolian voice. Speech → sign takes Mongolian
@@ -48,7 +93,7 @@ project uses [Semantic Versioning](https://semver.org/).
 - Tests for the frame pipeline, the ML classifier, the skeleton topology and the
   app's key bindings.
 
-### Changed
+#### Changed
 - Cameras are opened in MJPG mode, so USB webcams deliver 30 fps at 1280×720 instead of the
   ~10 fps their default YUYV format allows.
 - `handtracker sign` draws the Hand-tracker rig on every hand by default, with finger-layout
@@ -58,7 +103,7 @@ project uses [Semantic Versioning](https://semver.org/).
 - The app's keyboard handling moved from a long `if/elif` chain into a key map.
 - Minimum Python version is now 3.10 (3.9 reached end of life in October 2025).
 
-### Removed
+#### Removed
 - `package.json` npm shortcuts, replaced by a `Makefile`.
 
 ## [0.1.0] - 2026-11-27

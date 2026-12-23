@@ -5,6 +5,10 @@ word signs (`ug`), numbers (`too`) and fingerspelling letters (`khuruu-useg`). E
 holds one demonstration video. `update` downloads only titles, page links and video links
 into a local cache. Videos stay on mnsl.mn and play from there, credited to their page.
 
+`update` is the only thing here that uses the network, and only when the user asks for it.
+Everything else works from the cached listing. `set_offline(True)` (the studio's offline setting,
+or HANDTRACKER_OFFLINE=1) blocks even that.
+
 `Dictionary.translate` turns a sentence into segments:
 
 - word:    a dictionary headword or multi-word phrase
@@ -23,7 +27,9 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import os
 import re
+import sys
 import time
 import urllib.parse
 import urllib.request
@@ -38,6 +44,7 @@ SITE = "https://mnsl.mn"
 API = SITE + "/wp-json/wp/v2"
 INDEX_PATH = Path("data/mnsl/index.json")
 INDEX_VERSION = 1
+VIDEOS = Path("data/mnsl/videos")  # optional <entry id>.mp4 files you saved yourself, for offline use
 USER_AGENT = "handtracker-mnsl/0.2"
 
 # REST collection -> entry kind.
@@ -275,8 +282,26 @@ def entry_from_post(post: dict[str, Any], kind: str, terms: dict[int, str]) -> E
 
 GetJson = Callable[[str], tuple[Any, int]]  # url -> (decoded JSON, total pages)
 
+OFFLINE_ENV = "HANDTRACKER_OFFLINE"
+_offline = False
+
+
+class OfflineError(OSError):
+    """A download was asked for while offline mode is on."""
+
+
+def set_offline(value: bool) -> None:
+    global _offline
+    _offline = value
+
+
+def is_offline() -> bool:
+    return _offline or os.environ.get(OFFLINE_ENV, "") not in ("", "0")
+
 
 def http_get_json(url: str) -> tuple[Any, int]:
+    if is_offline():
+        raise OfflineError("Offline mode is on, so nothing is downloaded from mnsl.mn.")
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     with urllib.request.urlopen(request, timeout=30) as response:
         pages = int(response.headers.get("X-WP-TotalPages") or 1)
@@ -334,6 +359,12 @@ def save_index(index: dict[str, Any], path: Path = INDEX_PATH) -> Path:
 
 
 # ---------------------------------------------------------------- lookup
+
+
+def local_video(folder: Path, entry_id: int) -> Path | None:
+    """The video of a dictionary entry if the user keeps a copy on this computer."""
+    path = folder / f"{int(entry_id)}.mp4"
+    return path if path.is_file() else None
 
 
 class Dictionary:
@@ -542,6 +573,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     se = sub.add_parser("search", help="find dictionary headwords")
     se.add_argument("query")
     args = p.parse_args(argv)
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(errors="replace")  # Mongolian text must not crash a cp1252 console or pipe
     try:
         if args.command == "update":
             update(args.index)

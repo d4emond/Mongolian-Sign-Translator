@@ -1,4 +1,8 @@
-"""Draws the hand rig and HUD onto frames (Section 4)."""
+"""Draws the measured outline, the estimated hand rig and the HUD onto frames (Section 4).
+
+Outline, palm circle, fingertips and valleys are what the camera image shows. The coloured rig over
+them is estimated from that outline.
+"""
 
 from __future__ import annotations
 
@@ -11,12 +15,15 @@ from . import skeleton as sk
 from .config import Config
 from .features import CURLED, EXTENDED, HandFeatures
 from .hand import Hand
+from .vision.types import HandGeometry
 
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 WHITE = (255, 255, 255)
 BLACK = (0, 0, 0)
 RED = (60, 60, 255)
 GREEN = (90, 230, 90)
+OUTLINE = (220, 220, 120)  # measured contour
+VALLEY = (255, 160, 60)  # gaps between fingers
 
 _STATE_GLYPH = {EXTENDED: "+", CURLED: "-"}
 
@@ -26,6 +33,7 @@ class DebugFlags:
     show_indices: bool = False
     show_bbox: bool = False
     show_features: bool = True
+    show_outline: bool = True  # contour, palm circle, fingertips and valleys
     show_world: bool = False  # 3D side view of the first hand
     show_profile: bool = False  # per-stage timings
 
@@ -54,6 +62,10 @@ class Renderer:
         palm_px = float(np.linalg.norm(px[sk.INDEX_MCP] - px[sk.PINKY_MCP])) or 1.0
         thickness = int(np.clip(palm_px / 18, 2, 10))
         base_radius = np.clip(palm_px / 12, 3, 16)
+        if hand.coasting:  # carried over a brief loss, not seen in this frame
+            thickness, base_radius = max(1, thickness // 2), base_radius * 0.6
+        if self.flags.show_outline and hand.geometry is not None:
+            self._draw_outline(frame, hand.geometry, hand.coasting)
 
         for a, b in sk.PALM_BONES:
             cv2.line(frame, tuple(pts[a]), tuple(pts[b]), self.cfg.palm_color, thickness, cv2.LINE_AA)
@@ -97,10 +109,30 @@ class Renderer:
             _text(frame, line, (max(wx - 40, 4), y), 0.5)
             y += 18
 
+    def _draw_outline(self, frame: np.ndarray, geometry: HandGeometry, coasting: bool) -> None:
+        h, w = frame.shape[:2]
+
+        def px(points: np.ndarray) -> np.ndarray:
+            return np.asarray(np.round(np.asarray(points).reshape(-1, 2) * [w, h]).astype(np.int32))
+
+        def dots(points: np.ndarray, radius: int, color: tuple[int, int, int], filled: int) -> None:
+            for x, y in px(points).tolist():
+                cv2.circle(frame, (x, y), radius, color, filled, cv2.LINE_AA)
+
+        width = 1 if coasting else 2
+        if len(geometry.contour) >= 3:
+            outline = px(geometry.contour).reshape(-1, 1, 2)
+            cv2.polylines(frame, [outline], True, OUTLINE, width, cv2.LINE_AA)
+        palm = max(2, round(geometry.palm_radius * h))
+        dots(geometry.palm_center, palm, OUTLINE, 1)
+        dots(geometry.wrist, max(4, palm // 6), OUTLINE, width)
+        dots(geometry.fingertips, max(6, palm // 4), WHITE, width)
+        dots(geometry.valleys, max(3, palm // 10), VALLEY, -1)
+
     # ---- 3D side view ---------------------------------------------------
 
     def draw_world_view(self, frame: np.ndarray, hand: Hand, t_s: float, size: int = 240) -> None:
-        """Inset in the bottom-right corner: the hand's 3D world landmarks, slowly
+        """Inset in the bottom-right corner: the hand's estimated 3D rig, slowly
         turning around the vertical axis so depth is visible."""
         h, w = frame.shape[:2]
         size = min(size, h // 2, w // 3)
@@ -181,7 +213,7 @@ class Renderer:
 class HudStatus:
     fps: float = 0.0
     detect_ms: float = 0.0
-    detector_mode: str = "single"
+    detector_mode: str = "skin"
     hands: int = 0
     classifier: str = "rules"
     smoothing: bool = True

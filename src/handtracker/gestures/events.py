@@ -17,7 +17,7 @@ class GestureEvent:
     hand_id: int
     handedness: str
     timestamp_ms: int
-    confidence: float = 1.0
+    quality: float = 1.0  # how well the pose matched, 0..1 (not a probability)
     data: dict[str, Any] = field(default_factory=dict)
 
 

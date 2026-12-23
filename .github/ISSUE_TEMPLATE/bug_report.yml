@@ -12,14 +12,14 @@ body:
     id: repro
     attributes:
       label: Steps to reproduce
-      description: Command line, gesture performed, relevant gestures.yaml lines.
+      description: Command line, sign or gesture performed, lighting and background, relevant settings.
     validations:
       required: true
   - type: input
     id: env
     attributes:
       label: Environment
-      placeholder: "macOS 15 / Ubuntu 24.04, Python 3.12, FaceTime HD camera"
+      placeholder: "Windows 11 / macOS 15 / Ubuntu 24.04, Python 3.12, camera model"
     validations:
       required: true
   - type: textarea

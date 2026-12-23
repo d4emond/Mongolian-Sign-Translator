@@ -2,7 +2,8 @@
 
 Static mode: every frame while recording, each visible hand becomes one CSV row
 in data/static/<label>.csv: timestamp, hand id, handedness, then the 78-number
-feature vector (63 normalized coords + 15 flexion angles / 180).
+feature vector (63 normalized coords + 15 flexion angles / 180). gestures/templates.py compares
+live hands with these rows directly; there is no training step.
 
 Sequence mode: one recording = one motion. The first hand's frames are saved to
 data/sequences/<label>/<timestamp>.npz (vectors, wrist positions, timestamps).
@@ -72,7 +73,8 @@ class Recorder:
         if not self.recording or not hands:
             return
         if self.mode == STATIC:
-            self._write_static(hands)
+            # A coasting hand repeats the last pose seen, so it is not a new example.
+            self._write_static([hand for hand in hands if not hand.coasting])
         else:
             if self._seq_hand_id is None:
                 self._seq_hand_id = min(h.id for h in hands)
@@ -85,7 +87,7 @@ class Recorder:
         path = self.data_dir / STATIC / f"{self.label}.csv"
         path.parent.mkdir(parents=True, exist_ok=True)
         new = not path.exists()
-        with path.open("a", newline="") as f:
+        with path.open("a", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
             if new:
                 writer.writerow(META_COLUMNS + FEATURE_COLUMNS)
@@ -118,7 +120,7 @@ def load_static(data_dir: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Returns (X, y, timestamps) from data/static/*.csv."""
     X, y, ts = [], [], []
     for path in sorted((Path(data_dir) / STATIC).glob("*.csv")):
-        with path.open(newline="") as f:
+        with path.open(newline="", encoding="utf-8") as f:
             reader = csv.reader(f)
             header = next(reader, None)
             if header is None:
@@ -136,7 +138,7 @@ def dataset_stats(data_dir: Path) -> dict[str, dict[str, int]]:
     data_dir = Path(data_dir)
     stats: dict[str, dict[str, int]] = {STATIC: {}, SEQUENCE: {}}
     for path in sorted((data_dir / STATIC).glob("*.csv")):
-        with path.open() as f:
+        with path.open(encoding="utf-8") as f:
             stats[STATIC][path.stem] = max(sum(1 for _ in f) - 1, 0)
     for folder in sorted((data_dir / SEQUENCE).glob("*")):
         if folder.is_dir():

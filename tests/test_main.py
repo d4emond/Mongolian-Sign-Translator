@@ -150,6 +150,34 @@ def test_close_releases_devices_and_stops_recording(app):
     assert not app.recorder.recording
 
 
+def test_templates_command_reaches_the_recognition_cli(monkeypatch):
+    from handtracker import main as cli
+    from handtracker.recognition import cli as templates_cli
+
+    calls = []
+    monkeypatch.setattr(templates_cli, "main", lambda argv: calls.append(argv) or 0)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["templates", "list"])
+    assert exc.value.code == 0
+    assert calls == [["list"]]
+
+
+def test_removed_lexicon_command_points_to_templates(capsys):
+    from handtracker import main as cli
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["lexicon", "build"])
+    assert exc.value.code == 2
+    assert "handtracker templates" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flags", [["--model", "x.task"], ["--classifier", "ml"]])
+def test_model_options_are_gone(flags):
+    with pytest.raises(SystemExit) as exc:
+        parse_args(flags)
+    assert exc.value.code == 2
+
+
 def test_fps_meter_smooths():
     m = FpsMeter(alpha=0.5)
     assert m.tick(0.0) == 0.0

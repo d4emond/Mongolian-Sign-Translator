@@ -31,7 +31,7 @@ def test_engine_publishes_pose_and_hold_events():
     names = [e.name for e in got]
     assert names == ["fist", "fist_hold"]
     assert eng.pose(1) == "fist"
-    assert got[0].confidence == 0.9
+    assert got[0].quality == 0.9
 
 
 def test_brief_dropout_keeps_state():

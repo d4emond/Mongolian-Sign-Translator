@@ -1,10 +1,10 @@
 """Run the pipeline on a video file for repeatable checks (Section 9).
 
-    .venv/bin/python -m handtracker.replay clip.mp4                 # summary
-    .venv/bin/python -m handtracker.replay clip.mp4 --save          # write clip.json as the expected result
-    .venv/bin/python -m handtracker.replay clip.mp4 --expect        # compare against clip.json
+    python -m handtracker.replay clip.mp4                 # summary
+    python -m handtracker.replay clip.mp4 --save          # write clip.json as the expected result
+    python -m handtracker.replay clip.mp4 --expect        # compare against clip.json
 
-Uses the rule classifier by default, so results don't change when you retrain.
+Uses the rule classifier by default, so results don't change when you record more poses.
 Timestamps come from the video's frame rate, so runs are deterministic.
 """
 
@@ -29,7 +29,7 @@ PRESENCE_TOLERANCE = 0.05
 class ReplayResult:
     video: str
     frames: int = 0
-    hand_frames: int = 0  # frames with at least one hand
+    hand_frames: int = 0  # frames where at least one hand was measured (coasting doesn't count)
     events: list[dict] = field(default_factory=list)  # {"t": ms, "name": str, "hand": "Left"|"Right"}
 
     @property
@@ -50,7 +50,7 @@ def replay(video: Path, cfg: Config | None = None, mirror: bool = True) -> Repla
             frame, ts = item
             r = pipeline.process(frame, ts)
             result.frames += 1
-            result.hand_frames += bool(r.hands)
+            result.hand_frames += bool(r.seen)
             result.events += [{"t": e.timestamp_ms, "name": e.name, "hand": e.handedness} for e in r.events]
     finally:
         camera.release()
@@ -93,7 +93,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument(
         "--expect", nargs="?", const=True, help="compare against expected JSON (default: <video>.json)"
     )
-    p.add_argument("--classifier", choices=["rules", "ml"], default="rules")
+    p.add_argument("--classifier", choices=["rules", "templates"], default="rules")
     p.add_argument("--no-mirror", action="store_true")
     a = p.parse_args(argv)
 
@@ -105,11 +105,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if a.save:
         path = default_json if a.save is True else Path(a.save)
-        path.write_text(json.dumps(asdict(result), indent=2) + "\n")
+        path.write_text(json.dumps(asdict(result), indent=2) + "\n", encoding="utf-8")
         print(f"saved {path}")
     if a.expect:
         path = default_json if a.expect is True else Path(a.expect)
-        problems = compare(result, json.loads(path.read_text()))
+        problems = compare(result, json.loads(path.read_text(encoding="utf-8")))
         if problems:
             print("FAIL\n  " + "\n  ".join(problems))
             return 1

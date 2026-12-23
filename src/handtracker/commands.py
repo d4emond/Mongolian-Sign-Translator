@@ -31,7 +31,7 @@ def load_bindings(path: Path) -> dict[str, dict[str, Any]]:
     path = Path(path)
     if not path.exists():
         return {}
-    data = yaml.safe_load(path.read_text()) or {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if not isinstance(data, dict):
         raise BindingError(f"{path}: expected a mapping of gesture names to bindings")
     bindings = data.get("bindings", data) or {}

@@ -1,39 +1,44 @@
 #!/usr/bin/env bash
-# Entry point for `make dev`: sets up the venv and model on first run, then starts the app.
-# Extra args pass through: ./scripts/dev.sh --max-hands 1
+# Entry point for `make dev`: sets up .venv on first run, then starts the studio.
+# Arguments pass through to handtracker: ./scripts/dev.sh studio --camera 1
+#                                        ./scripts/dev.sh controller --max-hands 1
+# Works on macOS, Linux and Git Bash on Windows (PowerShell users: scripts/dev.ps1).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# Newest Python 3.10-3.12 on PATH (MediaPipe wheels lag the newest Python releases).
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) venv_python=.venv/Scripts/python.exe ;;
+  *) venv_python=.venv/bin/python ;;
+esac
+
+supported='import sys; sys.exit(sys.version_info[:2] < (3, 10))'
+
+# Newest Python 3.10+ on PATH.
 pick_python() {
-  for py in python3.12 python3.11 python3.10 python3; do
-    if command -v "$py" >/dev/null && "$py" -c 'import sys; sys.exit(not (3, 10) <= sys.version_info[:2] <= (3, 12))'; then
+  for py in python3.14 python3.13 python3.12 python3.11 python3.10 python3 python; do
+    if command -v "$py" >/dev/null && "$py" -c "$supported" 2>/dev/null; then
       echo "$py"; return
     fi
   done
-  echo "error: need Python 3.10-3.12 on PATH (try: brew install python@3.12, or uv python install 3.12)" >&2
+  echo "error: need Python 3.10 or newer on PATH (https://www.python.org/downloads/)" >&2
   exit 1
 }
 
-venv_ok() {
-  [ -x .venv/bin/python ] && .venv/bin/python -c 'import sys; sys.exit(sys.version_info[:2] < (3, 10))'
-}
+if [ -d .venv ] && ! { [ -x "$venv_python" ] && "$venv_python" -c "$supported"; }; then
+  echo "error: .venv exists but has no working Python 3.10+. Delete the .venv folder and run this again." >&2
+  exit 1
+fi
 
-if ! venv_ok; then
-  [ -d .venv ] && echo "[dev] .venv uses an unsupported Python; recreating it" && rm -rf .venv
+if [ ! -d .venv ]; then
   py="$(pick_python)"
   echo "[dev] creating .venv with $py"
   "$py" -m venv .venv
 fi
 
-if ! .venv/bin/python -c "import handtracker" 2>/dev/null; then
+if ! "$venv_python" -c "import handtracker, cv2, numpy, PIL, yaml" 2>/dev/null; then
   echo "[dev] installing dependencies"
-  .venv/bin/pip install -q -e ".[dev]"
+  "$venv_python" -m pip install -q -e ".[dev]"
 fi
 
-if [ ! -f models/hand_landmarker.task ]; then
-  echo "[dev] downloading hand model"
-  ./scripts/download_model.sh
-fi
-
-exec .venv/bin/python -m handtracker "$@"
+[ $# -gt 0 ] || set -- studio
+exec "$venv_python" -m handtracker "$@"
