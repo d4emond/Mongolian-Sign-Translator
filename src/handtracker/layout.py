@@ -1,4 +1,4 @@
-"""Finger layout of a tracked hand: what each finger is doing, ready to draw.
+"""Finger layout of a tracked hand: what each finger seems to be doing, ready to draw.
 
 Shared by the desktop sign window and the web studio. The skeleton is turned upright
 (wrist at the bottom, middle finger up) and fitted into a unit box, so the drawing
@@ -7,6 +7,7 @@ stays steady while the hand moves around the frame.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -24,19 +25,30 @@ SIDE_MN = {"Left": "Зүүн гар", "Right": "Баруун гар"}
 _FULL_BEND = {"thumb": 110.0, "finger": 230.0}
 
 
-def upright_points(hand: Hand, aspect: float, mirror: bool) -> np.ndarray:
-    """(21, 2) points in 0..1, wrist down and middle knuckle up, aspect preserved."""
-    xy = hand.image_pts[:, :2] * [aspect, 1.0]
-    if mirror:
-        xy[:, 0] = aspect - xy[:, 0]
-    up = xy[sk.MIDDLE_MCP] - xy[sk.WRIST]
+def _upright(hand: Hand, aspect: float, mirror: bool) -> Callable[[np.ndarray], np.ndarray]:
+    """The transform from image coords to the upright unit box that holds the whole rig."""
+
+    def flat(points: np.ndarray) -> np.ndarray:
+        xy = np.asarray(points, dtype=np.float64)[:, :2] * [aspect, 1.0]
+        if mirror:
+            xy[:, 0] = aspect - xy[:, 0]
+        return xy
+
+    rig = flat(hand.image_pts)
+    wrist = rig[sk.WRIST]
+    up = rig[sk.MIDDLE_MCP] - wrist
     angle = np.arctan2(up[0], -up[1])  # rotation that brings `up` to (0, -1)
     c, s = np.cos(angle), np.sin(angle)
-    rotated = (xy - xy[sk.WRIST]) @ np.array([[c, -s], [s, c]])
+    turn = np.array([[c, -s], [s, c]])
+    rotated = (rig - wrist) @ turn
     lo, hi = rotated.min(axis=0), rotated.max(axis=0)
     span = float(max(hi - lo)) or 1.0
-    centered = (rotated - (lo + hi) / 2) / span
-    return np.asarray(centered * 0.9 + 0.5)
+    return lambda points: np.asarray((((flat(points) - wrist) @ turn) - (lo + hi) / 2) / span * 0.9 + 0.5)
+
+
+def upright_points(hand: Hand, aspect: float, mirror: bool) -> np.ndarray:
+    """(21, 2) points in 0..1, wrist down and middle knuckle up, aspect preserved."""
+    return _upright(hand, aspect, mirror)(hand.image_pts)
 
 
 def bends(angles: np.ndarray) -> list[float]:
@@ -68,13 +80,21 @@ def hand_layout(hand: Hand, feats: HandFeatures, aspect: float, mirror: bool) ->
             }
         )
     side = hand.handedness
+    to_box = _upright(hand, aspect, mirror)
+    tips = hand.geometry.fingertips if hand.geometry is not None else np.empty((0, 2))
+    seen = np.clip(to_box(tips), 0.0, 1.0) if len(tips) else np.empty((0, 2))
     return {
         "id": hand.id,
         "handedness": side,
         "handedness_mn": SIDE_MN.get(side, side),
-        "points": np.round(upright_points(hand, aspect, mirror), 4).tolist(),
+        "points": np.round(to_box(hand.image_pts), 4).tolist(),
         "fingers": fingers,
         "extended": feats.extended_count,
         "palm": feats.palm_facing,
         "palm_mn": PALM_MN.get(feats.palm_facing, feats.palm_facing),
+        # Measured on the outline, unlike the estimated rig above.
+        "count": len(tips),
+        "tips": np.round(seen, 4).tolist(),
+        "coasting": hand.coasting,
+        "quality": round(float(np.clip(hand.score, 0.0, 1.0)), 3),
     }

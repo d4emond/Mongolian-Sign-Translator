@@ -1,8 +1,8 @@
 """Headless benchmark (Section 9): FPS and per-stage timings, no window.
 
-    .venv/bin/python -m handtracker.bench                  # live camera, 10 s
-    .venv/bin/python -m handtracker.bench --no-thread      # compare without the capture thread
-    .venv/bin/python -m handtracker.bench --video clip.mp4 # throughput on a file
+    python -m handtracker.bench                  # live camera, 10 s
+    python -m handtracker.bench --no-thread      # compare without the capture thread
+    python -m handtracker.bench --video clip.mp4 # throughput on a file
 
 Target from the plan: 30+ FPS at 720p. A webcam caps FPS at its own frame
 rate (usually 30), so on a camera the question is whether we keep up with it.
@@ -64,7 +64,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     renderer.draw_hand(frame, h, r.feats[h.id])
                 renderer.draw_hud(frame, HudStatus())
             frames += 1
-            hand_frames += bool(r.hands)
+            hand_frames += bool(r.seen)
     finally:
         camera.release()
         pipeline.close()

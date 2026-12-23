@@ -35,3 +35,13 @@ def test_sequence_saves_first_hand_only(tmp_path):
     assert data["vectors"].shape == (8, features.FEATURE_VECTOR_SIZE)
     assert list(data["timestamps_ms"]) == [i * 33 for i in range(8)]
     assert dataset_stats(tmp_path)["sequence"] == {"swipe_left": 1}
+
+
+def test_coasting_hands_are_not_recorded_as_examples(tmp_path):
+    rec = Recorder(tmp_path, ["fist"], ["none"])
+    rec.toggle_recording()
+    seen, carried = hand_obj(pose("fist")), hand_obj(pose("fist"), hid=2)
+    carried.coasting = True
+    rec.update([seen, carried])
+    rec.toggle_recording()
+    assert dataset_stats(tmp_path)["static"] == {"fist": 1}

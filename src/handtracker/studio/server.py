@@ -1,12 +1,13 @@
 """Local HTTP server for the studio page. Standard library only.
 
 The camera loop publishes an annotated JPEG and a JSON state per frame into `Hub`. The server
-streams them to the page as MJPEG and Server-Sent Events, answers dictionary lookups and puts
-page actions (record, clear, train, ...) on a queue that the camera loop drains.
+streams them to the page as MJPEG and Server-Sent Events, answers dictionary and template lookups
+and puts page actions (record, clear, pick, ...) on a queue that the camera loop drains.
 
 The server binds to 127.0.0.1. Every request must carry the Host the server was started on
 (blocks DNS rebinding) and every data endpoint needs the per-run token embedded in the page
-(blocks other websites from reading the camera or posting actions).
+(blocks other websites from reading the camera or posting actions). The page's Content-Security-
+Policy allows this server only, plus dictionary videos from mnsl.mn unless offline mode is on.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import hmac
 import json
 import logging
 import queue
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -25,9 +27,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-import numpy as np
-
-from .. import lexicon as lex
+from .. import mnsl
 from ..mnsl import Dictionary
 
 log = logging.getLogger(__name__)
@@ -39,24 +39,32 @@ STATIC = {
 BOUNDARY = "studioframe"
 SSE_INTERVAL_S = 1 / 15
 MAX_BODY = 16 * 1024
+MEDIA_CHUNK = 256 * 1024
 ACTIONS = {
     "clear",
     "undo",
     "mirror",
-    "record",
-    "add_word",
-    "train",
-    "dictionary_update",
-    "select",
     "pick",
+    "correct",
     "auto_add",
     "left_handed",
     "scope",
-    "practice_start",
-    "practice_next",
-    "practice_prev",
-    "practice_stop",
+    "select",
+    "add_word",
+    "record",
+    "delete_template",
+    "guided_start",
+    "guided_next",
+    "guided_prev",
+    "guided_stop",
+    "setting",
+    "reset_settings",
+    "calibrate",
+    "reset_background",
+    "dictionary_update",
 }
+
+Lookup = Callable[[], Any]
 
 
 class Hub:
@@ -72,7 +80,13 @@ class Hub:
         self._state: dict[str, Any] = {}
         self._state_id = 0
         self.dictionary: Dictionary | None = None
-        self.tracks: Path = lex.TRACKS  # cached tracking of the dictionary videos, for the skeleton
+        self.videos: Path = mnsl.VIDEOS  # dictionary videos the user saved, for offline use
+        self.offline = False
+        # Filled in by the studio: read-only views of the saved examples and the cameras.
+        self.templates: Lookup = lambda: {"templates": []}
+        self.template: Callable[[str], dict[str, Any] | None] = lambda _id: None
+        self.compare: Lookup = lambda: {"segment": 0, "rows": []}
+        self.cameras: Lookup = lambda: {"cameras": [], "current": 0}
 
     # -- producer side (camera loop) --
 
@@ -106,6 +120,45 @@ class Hub:
     def state(self) -> dict[str, Any]:
         with self._cond:
             return self._state
+
+
+def content_policy(offline: bool) -> str:
+    """Scripts, styles and data from this server only. Videos may also come from the dictionary."""
+    media = "'self'" if offline else f"'self' {mnsl.SITE}"
+    return "; ".join(
+        [
+            "default-src 'none'",
+            "script-src 'self'",
+            "style-src 'self' 'unsafe-inline'",
+            "img-src 'self' data:",
+            "font-src 'self'",
+            "connect-src 'self'",
+            f"media-src {media}",
+            "form-action 'self'",
+            "base-uri 'none'",
+            "frame-ancestors 'none'",
+        ]
+    )
+
+
+def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
+    """One `bytes=a-b` range as (first, last) byte, or None to send everything.
+
+    Raises ValueError when the range lies outside the file.
+    """
+    match = re.fullmatch(r"bytes=(\d*)-(\d*)", (header or "").strip())
+    if match is None or match.groups() == ("", ""):
+        return None
+    first, last = match.groups()
+    if not first:  # the last N bytes
+        start, stop = max(0, size - int(last)), size - 1
+        if int(last) == 0:
+            raise ValueError("empty range")
+    else:
+        start, stop = int(first), min(int(last), size - 1) if last else size - 1
+    if start > stop:
+        raise ValueError("range outside the file")
+    return start, stop
 
 
 def _static_text(name: str) -> str:
@@ -144,6 +197,7 @@ def make_handler(hub: Hub, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", content_policy(hub.offline))
             self.end_headers()
             self.wfile.write(body)
 
@@ -170,6 +224,10 @@ def make_handler(hub: Hub, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 return
             if not self._token_ok(query):
                 return
+            media = re.fullmatch(r"/media/(\d{1,12})\.mp4", url.path)
+            if media is not None:
+                self._media(int(media.group(1)))
+                return
             routes: dict[str, Callable[[dict[str, list[str]]], None]] = {
                 "/stream.mjpg": self._stream,
                 "/events": self._events,
@@ -177,7 +235,10 @@ def make_handler(hub: Hub, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 "/api/translate": self._translate,
                 "/api/search": self._search,
                 "/api/topics": self._topics,
-                "/api/pose": self._pose,
+                "/api/templates": lambda _q: self._json(hub.templates()),
+                "/api/template": self._template,
+                "/api/compare": lambda _q: self._json(hub.compare()),
+                "/api/cameras": lambda _q: self._json(hub.cameras()),
             }
             route = routes.get(url.path)
             if route is None:
@@ -206,7 +267,7 @@ def make_handler(hub: Hub, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
             if not isinstance(action, dict) or action.get("action") not in ACTIONS:
                 self._json({"error": "unknown action"}, HTTPStatus.BAD_REQUEST)
                 return
-            clean = {k: v for k, v in action.items() if isinstance(v, (str, bool, int)) or v is None}
+            clean = {k: v for k, v in action.items() if isinstance(v, (str, bool, int, float)) or v is None}
             hub.actions.put(clean)
             self._json({"ok": True}, HTTPStatus.ACCEPTED)
 
@@ -217,25 +278,65 @@ def make_handler(hub: Hub, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
             if hub.dictionary is None:
                 self._json({"error": "dictionary not ready"}, HTTPStatus.SERVICE_UNAVAILABLE)
                 return
-            self._json({"segments": [s.to_json() for s in hub.dictionary.translate(text)]})
+            segments = [s.to_json() for s in hub.dictionary.translate(text)]
+            for segment in segments:
+                for item in segment["items"]:
+                    item["local"] = mnsl.local_video(hub.videos, item["id"]) is not None
+            self._json({"segments": segments})
 
         def _search(self, query: dict[str, list[str]]) -> None:
             text = (query.get("q") or [""])[0][:80]
             if hub.dictionary is None:
                 self._json({"error": "dictionary not ready"}, HTTPStatus.SERVICE_UNAVAILABLE)
                 return
-            self._json({"items": [vars(item) for item in hub.dictionary.search(text, 20)]})
+            items = [
+                {**vars(item), "local": mnsl.local_video(hub.videos, item.id) is not None}
+                for item in hub.dictionary.search(text, 20)
+            ]
+            self._json({"items": items})
 
-        def _pose(self, query: dict[str, list[str]]) -> None:
-            raw_id = (query.get("id") or [""])[0]
-            if not raw_id.isdigit():
-                self._json({"error": "id required"}, HTTPStatus.BAD_REQUEST)
+        def _template(self, query: dict[str, list[str]]) -> None:
+            """One saved example as a schematic animation: the points of both hands per frame."""
+            template = hub.template((query.get("id") or [""])[0][:64])
+            if template is None:
+                self._json({"error": "no such example"}, HTTPStatus.NOT_FOUND)
                 return
-            pose = sign_pose(hub.tracks, int(raw_id))
-            if pose is None:
-                self._json({"error": "no tracking for this sign"}, HTTPStatus.NOT_FOUND)
+            self._json(template)
+
+        def _media(self, entry_id: int) -> None:
+            """A dictionary video the user keeps in the videos folder, whole or one byte range."""
+            path = mnsl.local_video(hub.videos, entry_id)
+            if path is None:
+                self._send(HTTPStatus.NOT_FOUND, b"Not found", "text/plain")
                 return
-            self._json(pose)
+            size = path.stat().st_size
+            try:
+                part = parse_range(self.headers.get("Range"), size)
+            except ValueError:
+                self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            first, last = part if part is not None else (0, size - 1)
+            self.send_response(HTTPStatus.OK if part is None else HTTPStatus.PARTIAL_CONTENT)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Length", str(last - first + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            if part is not None:
+                self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+            self.send_header("Cache-Control", "private, max-age=3600")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            left = last - first + 1
+            try:
+                with path.open("rb") as file:
+                    file.seek(first)
+                    while left > 0 and (chunk := file.read(min(MEDIA_CHUNK, left))):
+                        self.wfile.write(chunk)
+                        left -= len(chunk)
+            except ConnectionError:  # the page moved on to another sign
+                self.close_connection = True
 
         def _topics(self, _query: dict[str, list[str]]) -> None:
             """Dictionary topics with how many signs each holds, in the dictionary's order."""
@@ -271,7 +372,7 @@ def make_handler(hub: Hub, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                     head = f"--{BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: {len(jpeg)}\r\n\r\n"
                     self.wfile.write(head.encode() + jpeg + b"\r\n")
                     self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
+            except ConnectionError:
                 return
 
         def _events(self, _query: dict[str, list[str]]) -> None:
@@ -293,7 +394,7 @@ def make_handler(hub: Hub, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                         self.wfile.write(f"data: {data}\n\n".encode())
                     self.wfile.flush()
                     time.sleep(SSE_INTERVAL_S)
-            except (BrokenPipeError, ConnectionResetError):
+            except ConnectionError:
                 return
 
     return Handler
@@ -310,37 +411,3 @@ def make_server(hub: Hub, port: int = 8765, host: str = "127.0.0.1") -> StudioSe
     allowed = {f"127.0.0.1:{bound}", f"localhost:{bound}"}
     server.RequestHandlerClass = make_handler(hub, allowed)
     return server
-
-
-POSE_LEAD = 3  # frames kept before the first frame with a hand (the sign ends on its last hand frame)
-
-
-def sign_pose(tracks: Path, entry_id: int) -> dict[str, Any] | None:
-    """The tracked motion of one dictionary sign, trimmed to the signing, for the skeleton view.
-
-    Each frame: face box [x, y, width] or null, both hands as 21 [x, y] image points or null,
-    and the body as 33 [x, y, visibility] points or null. Coordinates are 0..1 of the frame.
-    """
-    cached = lex.load_track(tracks / f"{int(entry_id)}.npz")
-    if cached is None:
-        return None
-    track, aspect, fps = cached
-    hands = (track[:, 4] > 0.5) | (track[:, 4 + lex.RAW_SLOT] > 0.5)
-    active = np.flatnonzero(hands)
-    if not len(active):
-        return None
-    start, stop = max(0, active[0] - POSE_LEAD), active[-1] + 1
-
-    def r(values: np.ndarray) -> list[Any]:
-        return np.round(values, 4).tolist()  # type: ignore[no-any-return]
-
-    frames = []
-    for row in track[start:stop]:
-        face = r(row[1:4]) if row[0] > 0.5 else None
-        slots = []
-        for slot in range(2):
-            base = 4 + slot * lex.RAW_SLOT
-            slots.append(r(row[base + 1 : base + 64].reshape(21, 3)[:, :2]) if row[base] > 0.5 else None)
-        body = r(row[lex.RAW_BODY + 1 :].reshape(33, 3)) if row[lex.RAW_BODY] > 0.5 else None
-        frames.append({"face": face, "hands": slots, "body": body})
-    return {"id": int(entry_id), "fps": fps, "aspect": aspect, "frames": frames}

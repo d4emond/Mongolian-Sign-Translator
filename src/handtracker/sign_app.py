@@ -1,15 +1,15 @@
-"""Sign-only camera and video entry point. All controls act inside the preview.
+"""Sign-only camera and video window. All controls act inside the preview.
 
-The preview shows the Hand-tracker rig (a colour per finger, red knuckles) on every hand,
-a finger-layout card per hand, the recognized sign with its similarity, and the text so far.
-For speech in and out and dictionary videos, use `handtracker studio`.
+The preview shows the estimated finger rig on every hand, a finger-layout card per hand, the closest
+saved signs with their distances, and the text so far. For dictionary videos, manual correction and
+the template manager, use `handtracker studio`.
 """
 
 from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import cv2
@@ -19,24 +19,32 @@ from PIL import Image, ImageDraw, ImageFont
 from . import skeleton as sk
 from .camera import CameraError, open_camera
 from .config import DEFAULT_FINGER_COLORS, Config
+from .hand import mirror_hand
 from .layout import hand_layout
 from .pipeline import FrameResult, Pipeline
-from .renderer import Renderer
-from .signs import (
+from .recognition.features import frame_vector
+from .recognition.matcher import THRESHOLD, Match, Matcher
+from .recognition.segmenter import Segment, Segmenter
+from .recognition.templates import (
     BACKGROUND,
-    DATA,
     LABELS,
-    MODEL,
-    Templates,
-    Transcript,
-    Window,
-    descriptor,
-    save_sample,
+    TEMPLATES,
+    TemplateStore,
+    valid_label,
+    valid_session,
 )
+from .recognition.transcript import Transcript
+from .renderer import Renderer
 
 TITLE = "Mongolian Sign Language"
-SETUP = "Recognition inactive. Record samples, then run python -m handtracker.signs --holdout day2"
-FONT_NAMES = ("DejaVuSans.ttf", "Arial.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf")
+SETUP = "No saved examples yet, so nothing can be recognized. Record some with --session day1"
+FONT_NAMES = (
+    "DejaVuSans.ttf",
+    "segoeui.ttf",
+    "arial.ttf",
+    "Arial.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+)
 
 # Panel styling (BGR for OpenCV, RGB for text).
 PANEL = (28, 24, 22)
@@ -63,15 +71,11 @@ def load_font() -> Fonts:
 
 @dataclass
 class Hud:
-    sign: str | None = None
-    score: float = 0.0
+    matches: list[Match] = field(default_factory=list)  # closest signs for the last movement
+    accepted: str | None = None  # the sign that was added to the text
     text: str = ""
     help: str = "D дэлгэрэнгүй   M толь   C арилгах   Q гарах"
     notes: list[str] = field(default_factory=list)
-
-
-def _rgb(bgr: tuple[int, int, int]) -> tuple[int, int, int]:
-    return bgr[2], bgr[1], bgr[0]
 
 
 def _panel(canvas: np.ndarray, x0: int, y0: int, x1: int, y1: int, alpha: float = 0.72) -> None:
@@ -144,12 +148,9 @@ def preview(
     colors = renderer.cfg.finger_colors or DEFAULT_FINGER_COLORS
     renderer.flags.show_features = debug
 
-    # Rig on every hand, as in Hand-tracker.
+    # The estimated rig on every hand.
     for hand in result.hands:
-        points = hand.image_pts.copy()
-        if mirror:
-            points[:, 0] = 1 - points[:, 0]
-        renderer.draw_hand(canvas, replace(hand, image_pts=points), result.feats.get(hand.id))
+        renderer.draw_hand(canvas, mirror_hand(hand) if mirror else hand, result.feats.get(hand.id))
 
     # Finger-layout cards down the right edge.
     card_w = min(290, w // 4)
@@ -171,18 +172,28 @@ def preview(
             texts.append(((w - card_w - 12, y + 18), f"wrist {vx:+.2f}, {vy:+.2f} /s", "small", MUTED_RGB))
             y += 42
 
-    # Sign card, top left.
-    _panel(canvas, 12, 12, 372, 104)
-    texts.append(((26, 20), "Дохио", "small", MUTED_RGB))
-    texts.append(((26, 38), hud.sign or "—", "big", TEXT_RGB if hud.sign else MUTED_RGB))
+    # Sign card, top left: the closest signs, nearest first.
+    rows = hud.matches[:5]
+    card_bottom = 104 + 20 * max(len(rows) - 1, 0)
+    _panel(canvas, 12, 12, 372, card_bottom)
+    best = rows[0] if rows else None
+    texts.append(((26, 20), "Дохио" if hud.accepted or best is None else "Хамгийн ойр", "small", MUTED_RGB))
+    name = hud.accepted or (best.label if best else "—")
+    texts.append(((26, 38), name, "big", TEXT_RGB if hud.accepted else MUTED_RGB))
     bar_x0, bar_x1 = 230, 356
+    closeness = best.similarity if best else 0.0
     cv2.rectangle(canvas, (bar_x0, 56), (bar_x1, 66), (70, 66, 62), -1)
-    fill = bar_x0 + round((bar_x1 - bar_x0) * min(max(hud.score, 0.0), 1.0))
+    fill = bar_x0 + round((bar_x1 - bar_x0) * min(max(closeness, 0.0), 1.0))
     cv2.rectangle(canvas, (bar_x0, 56), (max(bar_x0 + 2, fill), 66), ACCENT, -1)
-    texts.append(((bar_x0, 72), f"төстэй {hud.score:.0%}", "small", MUTED_RGB))
+    if best is not None:
+        line = f"зай {best.distance:.2f} · төстэй {closeness:.2f}"
+        texts.append(((bar_x0 - 20, 72), line, "small", MUTED_RGB))
+    for number, match in enumerate(rows[1:], 2):
+        line = f"{number}. {match.label}   зай {match.distance:.2f}"
+        texts.append(((26, 58 + 20 * number), line, "small", MUTED_RGB))
 
     # Notes (setup, recording) under the sign card.
-    ny = 114
+    ny = card_bottom + 10
     for note in hud.notes:
         if note:
             texts.append(((14, ny), note, "body", TEXT_RGB))
@@ -200,76 +211,112 @@ def preview(
     return np.asarray(cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR))
 
 
+@dataclass
+class Recognizer:
+    """Turns finished movements into words, or into new examples while recording is armed."""
+
+    store: TemplateStore
+    matcher: Matcher
+    transcript: Transcript = field(default_factory=Transcript)
+    matches: list[Match] = field(default_factory=list)
+    accepted: str | None = None
+
+    def recognize(self, segment: Segment) -> None:
+        self.matches = self.matcher.match(segment.frames)
+        best = self.matcher.decide(self.matches)
+        self.accepted = best.label if best else None
+        if best is not None:
+            self.transcript.add(best.label)
+
+    def record(self, segment: Segment, label: str, session: str, aspect: float) -> str:
+        self.store.add(label, session, segment.frames, segment.fps, aspect=aspect)
+        return f"Хадгалсан: {label} ({session}, {self.store.counts()[session][label]} дахь)"
+
+
 def run(args: argparse.Namespace) -> int:
-    model = Templates.load(args.sign_model) if args.sign_model.exists() else None
-    if model is None:
+    store = TemplateStore(args.templates)
+    if not store.load():
         print(SETUP)
+    recognizer = Recognizer(store, Matcher(store, args.threshold))
     labels: tuple[str, ...] = args.labels
     cfg = Config(classifier="rules")
     mirror, debug = not args.no_mirror, False
-    window, transcript = Window(), Transcript()
+    segmenter = Segmenter()
     renderer = Renderer(cfg)
     fonts = None if args.headless else load_font()
     label_index = 0
+    armed = False
     status = ""
     seen = tracked = 0
+
+    def finish(segment: Segment, aspect: float) -> None:
+        nonlocal armed, status
+        if armed:
+            status = recognizer.record(segment, labels[label_index], args.session, aspect)
+            armed = False
+        else:
+            recognizer.recognize(segment)
+
     with open_camera(
         args.camera, cfg.width, cfg.height, False, str(args.video) if args.video else None
     ) as cam:
         pipeline = Pipeline(cfg, mirrored=False, controller=False)
+        aspect = cfg.width / cfg.height
         try:
             while (item := cam.read()) is not None:
                 frame, ts = item
+                aspect = frame.shape[1] / frame.shape[0]
                 result = pipeline.process(frame, ts)
                 seen += 1
                 tracked += bool(result.hands)
-                observation = descriptor(result, frame.shape[1] / frame.shape[0])
-                sample = window.update(ts, observation)
-                label, score = model.predict(sample) if sample is not None and model else (None, 0.0)
-                released = not result.hands or label == BACKGROUND
-                recognized = label if label and label != BACKGROUND else None
-                transcript.update(ts, recognized, released)
+                segment = segmenter.update(ts, frame_vector(result, aspect))
+                if segment is not None:
+                    finish(segment, aspect)
                 if fonts is None:
                     continue
-                hud = Hud(recognized, score, " ".join(transcript.words))
-                if model is None:
-                    hud.notes.append("Таних загвар алга: дохио бичиж, сургана уу.")
+                hud = Hud(recognizer.matches, recognizer.accepted, recognizer.transcript.text)
+                if not len(store):
+                    hud.notes.append("Жишээ алга: --session day1 гэж нээгээд дохио бичнэ үү.")
                 if args.session:
-                    ready = "бэлэн" if sample is not None else "гараа тасралтгүй харуулна уу"
+                    ready = "БИЧИЖ БАЙНА: дохиолоод гараа буулгана уу" if armed else "R бичих"
                     choice = f"1-{len(labels)}: {labels[label_index]}"
-                    hud.notes += [f"Сесс {args.session}   {choice}   R хадгалах   {ready}", status]
+                    hud.notes += [f"Сесс {args.session}   {choice}   {ready}", status]
                 cv2.imshow(TITLE, preview(frame, result, mirror, debug, renderer, hud, fonts))
                 key = cv2.waitKey(1) & 0xFF
                 if key in (27, ord("q")) or cv2.getWindowProperty(TITLE, cv2.WND_PROP_VISIBLE) < 1:
                     break
                 if key == ord("c"):
-                    transcript.words.clear()
+                    recognizer.transcript.clear()
                 elif key == ord("d"):
                     debug = not debug
                 elif key == ord("m"):
                     mirror = not mirror
                 elif args.session and ord("1") <= key < ord("1") + len(labels):
                     label_index = key - ord("1")
-                    window.frames.clear()
                     status = ""
-                elif args.session and key == ord("r") and sample is not None:
-                    path = save_sample(args.data, args.session, labels[label_index], sample)
-                    status = f"Хадгалсан: {path.parent.name} ({args.session})"
-                    window.frames.clear()
+                elif args.session and key == ord("r"):
+                    armed = not armed
+                    segmenter.reset()  # save a whole movement, not the end of the current one
+                    status = ""
+            last = segmenter.flush()
+            if last is not None:
+                finish(last, aspect)
         finally:
             pipeline.close()
             if fonts is not None:
                 cv2.destroyAllWindows()
-    print(f"{seen} frames, hands in {tracked}. Text: {' '.join(transcript.words)}")
+    print(f"{seen} frames, hands in {tracked}. Text: {recognizer.transcript.text}")
     return 0 if seen else 1
 
 
 def parse_labels(text: str) -> tuple[str, ...]:
-    words = [w.strip() for w in text.split(",") if w.strip()]
+    words = [" ".join(w.split()) for w in text.split(",") if w.strip()]
     if BACKGROUND not in words:
         words.append(BACKGROUND)
     if not 2 <= len(words) <= 9:
         raise argparse.ArgumentTypeError("give 1-8 comma-separated signs (background is added)")
+    if not all(valid_label(word) for word in words):
+        raise argparse.ArgumentTypeError("use letters, digits, spaces and hyphens in sign names")
     return tuple(words)
 
 
@@ -279,20 +326,22 @@ def main(argv: Sequence[str]) -> int:
     p.add_argument("--headless", action="store_true", help="print final transcript without a preview")
     p.add_argument("--camera", type=int, default=0)
     p.add_argument("--no-mirror", action="store_true")
-    p.add_argument("--session", help="enable sample recording under this session ID")
+    p.add_argument("--session", help="enable recording examples under this session name")
     p.add_argument(
         "--labels",
         type=parse_labels,
         default=LABELS,
         help="comma-separated signs for keys 1-8 while recording (default: the starter numerals)",
     )
-    p.add_argument("--data", type=Path, default=DATA)
-    p.add_argument("--sign-model", type=Path, default=MODEL)
+    p.add_argument("--templates", type=Path, default=TEMPLATES, help="folder with your examples")
+    p.add_argument("--threshold", type=float, default=THRESHOLD, help="largest distance that still matches")
     args = p.parse_args(argv)
     if args.headless and (not args.video or args.session):
         p.error("--headless requires a local --video without recording controls")
     if args.video and not args.video.is_file():
         p.error("--video requires an existing local file")
+    if args.session and not valid_session(args.session):
+        p.error("--session takes letters, digits, - and _ (up to 40 characters)")
     try:
         return run(args)
     except (CameraError, OSError, ValueError, KeyError) as exc:

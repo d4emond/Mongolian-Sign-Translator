@@ -1,13 +1,19 @@
-.PHONY: install dev test lint format typecheck check bench clean
+# macOS, Linux, or Windows with Git Bash (there: mingw32-make <target>).
+.PHONY: install dev test lint format typecheck audit check bench clean
 
+ifeq ($(OS),Windows_NT)
+PY ?= .venv/Scripts/python.exe
+BOOTSTRAP ?= py -3
+else
 PY ?= .venv/bin/python
+BOOTSTRAP ?= python3
+endif
 
 install:            ## create .venv and install with dev tools
-	python3 -m venv .venv
+	$(BOOTSTRAP) -m venv .venv
 	$(PY) -m pip install -e ".[dev]"
-	./scripts/download_model.sh
 
-dev:                ## run the app (sets everything up on first run)
+dev:                ## run the studio (sets everything up on first run)
 	bash scripts/dev.sh
 
 test:
@@ -24,7 +30,10 @@ format:
 typecheck:
 	$(PY) -m mypy
 
-check: lint typecheck test
+audit:              ## fail if any AI/ML package, model file, cloud call or learned OpenCV API is present
+	$(PY) scripts/audit_no_ai.py
+
+check: lint typecheck audit test
 
 bench:
 	$(PY) -m handtracker.bench

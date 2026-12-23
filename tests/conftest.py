@@ -1,4 +1,4 @@
-"""Synthetic hand builder: a geometric right hand in MediaPipe world space
+"""Synthetic hand builder: an open hand in rig space
 (x right, y down, z away from camera), palm facing the camera, fingers up."""
 
 from __future__ import annotations
@@ -80,7 +80,32 @@ def random_rotation(rng: np.random.Generator) -> np.ndarray:
     return q
 
 
-def hand_obj(world, hid=1, handedness="Right", mirrored=False, ts=0, image=None, history=None):
+def make_geometry(x=0.5, y=0.5, radius=0.08, tips=5, lumps=0.6):
+    """A plausible measured outline around palm centre (x, y): a circle with `tips` fingers above it."""
+    from handtracker.vision.types import SIGNATURE_BINS, HandGeometry
+
+    turn = np.linspace(0, 2 * np.pi, 40, endpoint=False)
+    contour = np.column_stack([x + radius * np.cos(turn), y + radius * np.sin(turn)])
+    across = np.linspace(-radius, radius, tips) if tips else np.empty(0)
+    fingertips = np.column_stack([x + across, np.full(tips, y - 2.2 * radius)])
+    return HandGeometry(
+        contour=contour,
+        area=float(np.pi * radius**2),
+        palm_center=np.array([x, y]),
+        palm_radius=radius,
+        wrist=np.array([x, y + 1.3 * radius]),
+        axis=np.array([0.0, -1.0]),
+        fingertips=fingertips,
+        finger_names=list(sk.FINGER_NAMES[:tips]),
+        extension=np.array([float(i < tips) for i in range(5)]),
+        valleys=np.empty((0, 2)),
+        solidity=0.8,
+        elongation=1.4,
+        signature=np.full(SIGNATURE_BINS, 1.0 + lumps),
+    )
+
+
+def hand_obj(world, hid=1, handedness="Right", mirrored=False, ts=0, image=None, history=None, geometry=None):
     from collections import deque
 
     from handtracker.hand import Hand
@@ -94,6 +119,7 @@ def hand_obj(world, hid=1, handedness="Right", mirrored=False, ts=0, image=None,
         timestamp_ms=ts,
         mirrored=mirrored,
         history=deque() if history is None else history,
+        geometry=geometry,
     )
 
 
