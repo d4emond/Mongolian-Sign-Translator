@@ -1,8 +1,8 @@
 # Runtime packages (same list as pyproject.toml) plus pytest.
 # For the full development setup use: python -m pip install -e ".[dev]"
-opencv-python>=5.1
-numpy>=1.24
-Pillow>=10
-pynput>=1.7
-pyyaml>=6
-pytest>=7
+opencv-python>=5.1.0.95
+numpy>=2.2.6
+Pillow>=12.3.0
+pynput>=1.8.2
+pyyaml>=6.0.5
+pytest>=9.2.0
