@@ -172,15 +172,16 @@ def main() -> None:
     # Tune and choose the threshold on signers the network has not seen.
     keep = ~tuning[train]
     net, mean, std = fit(x[keep], y[train][keep], len(labels), device)
-    save(args.out, net, mean, std, labels, 1.0)
+    trial = args.joints / "trial.weights.npz"  # never over the shipped weights: only --final writes those
+    save(trial, net, mean, std, labels, 1.0)
     rows_held = np.flatnonzero(tuning)
-    p = scores(LetterModel(args.out), [clips[i] for i in rows_held])
+    p = scores(LetterModel(trial), [clips[i] for i in rows_held])
+    trial.unlink()
     best, right = p.max(1), p.argmax(1) == y[rows_held]
     reached = [t for t in np.arange(0.2, 0.99, 0.01) if right[best >= t].mean() >= TARGET]
     threshold = float(reached[0]) if reached else 0.99
     report(f"held-out training signers ({len(held)} of {len(signers)})", p, y[rows_held], labels, threshold)
     if not args.final:
-        args.out.unlink()
         return
 
     net, mean, std = fit(x, y[train], len(labels), device)
