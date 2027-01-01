@@ -2,8 +2,8 @@
 
 python training/evaluate.py LABELS.tsv JOINTS_FOLDER
 
-LABELS.tsv needs the columns attachment_id and text. A clip in which the segmenter finds several
-movements counts as right only if the longest one is right.
+LABELS.tsv needs the columns attachment_id and text. Rows marked as training data are skipped. A clip in
+which the segmenter finds several movements counts as right only if the longest one is right.
 """
 
 import csv
@@ -49,7 +49,11 @@ def main() -> None:
     model = LetterModel()
     with open(sys.argv[1], encoding="utf-8") as file:
         rows = list(csv.DictReader(file, delimiter="\t"))
-    rows = [r for r in rows if (Path(sys.argv[2]) / f"{r['attachment_id']}.npz").exists()]
+    rows = [
+        r
+        for r in rows
+        if r.get("train") != "True" and (Path(sys.argv[2]) / f"{r['attachment_id']}.npz").exists()
+    ]
     first = top3 = sure = sure_right = 0
     for r in rows:
         ranked = read(Path(sys.argv[2]) / f"{r['attachment_id']}.npz", model)

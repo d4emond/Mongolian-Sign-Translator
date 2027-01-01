@@ -15,16 +15,19 @@ because its measurements can't be compared with outlines.
 
 ## What it can't do
 
-- **Ө and Ү are never recognized.** They are not in the training data. In the test below they were read as О
-  and Ц, above the threshold, so **they are added to the text as the wrong letter**. Correct them by hand.
-- **Щ and Ш are often confused**, and so are Ъ and Ь. They differ only in a small movement.
+- **Ө and Ү are never recognized.** They are not in the training data, and they look like О and Ц to the
+  network. Whenever it reads О or Ц, the studio asks you to choose instead of adding a letter.
+- **Ъ and Ь come out swapped.** In the mnsl.mn videos the hand turns the opposite way from the Russian
+  letters. That is one signer, so the labels were not swapped: the studio asks you to choose here too.
+- **Щ and Ш are often confused.** They differ only in a small movement.
 - It reads single letters, not words or continuous fingerspelling.
 - The scores are not calibrated probabilities.
 
 ## Training data
 
 No public dataset of Mongolian Sign Language was found (January 2027). The network was trained on
-[Bukva](https://github.com/ai-forever/bukva): 3,862 clips of the **Russian** manual alphabet by 155 signers.
+[Bukva](https://github.com/ai-forever/bukva), clips of the **Russian** manual alphabet: 3,182 clips by 135
+signers for training, 680 clips by 20 other signers for testing.
 Most handshapes look the same in the Mongolian alphabet on mnsl.mn.
 
 The mnsl.mn videos were not used for training. The 35 letter videos were only used to test the finished
@@ -41,9 +44,11 @@ Each test was run once, after the design was fixed on 22 held-out training signe
 | mnsl.mn letter videos: **one signer**, 35 letters | 29 | 32 |
 
 In the last test, 33 of the 35 letters are ones the network knows. It missed И, Щ, Ъ and Ь, and could not
-know Ө and Ү. 29 letters scored above the threshold, and 4 of those were wrong.
+know Ө and Ү. 29 letters scored above the threshold, and 4 of those were wrong: Ө, Ү, Ъ and Ь. The rule that
+the studio asks about these letters was added after seeing this, so it is not tested independently.
 
-The uncut clips are the closest to real use. Nobody has tested the reader live with a camera yet, and one
+The uncut clips are six per letter, only files under 7 MB, without the clips that show no letter. They are
+the closest to real use. Nobody has tested the reader live with a camera yet, and one
 Mongolian signer is too few to state an accuracy for Mongolian signers.
 
 ## How it works
@@ -55,14 +60,16 @@ for training.
 
 ## Train it again
 
-Download and unpack Bukva (27 GB, only `trimmed/` and `annotations.tsv` are needed), then:
+Download and unpack Bukva (27 GB, `trimmed/` and `annotations.tsv` are enough for training, the last
+test needs `original/`), then:
 
 ```bash
 python -m pip install -e ".[ai]" torch
 python training/extract.py bukva/trimmed joints
 python training/train.py annotations.tsv joints            # results on held-out training signers
 python training/train.py annotations.tsv joints --final    # test, and save src/handtracker/letters.npz
-python training/evaluate.py annotations.tsv uncut-joints   # the live-style test
+python training/extract.py bukva/original uncut-joints
+python training/evaluate.py annotations.tsv uncut-joints   # the live-style test, test signers only
 ```
 
 To add Ө and Ү, record clips of several Mongolian signers with their permission, and add rows for them to

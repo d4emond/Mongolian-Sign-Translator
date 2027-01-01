@@ -29,7 +29,7 @@ from ..config import Config
 from ..detector import HandDetector
 from ..hand import mirror_hand
 from ..layout import hand_layout
-from ..letters import NOTHING, HandLandmarks, LetterReader, landmarker_file
+from ..letters import AMBIGUOUS, NOTHING, HandLandmarks, LetterReader, landmarker_file
 from ..pipeline import FrameResult, Pipeline
 from ..recognition import features
 from ..recognition.matcher import Match, Matcher
@@ -262,6 +262,10 @@ class Session:
     def _show_letters(self, ranked: list[tuple[str, float]]) -> None:
         assert self.reader is not None
         threshold = self.reader.model.threshold
+        first = ranked[0]
+        other = AMBIGUOUS.get(first[0])
+        if other is not None:  # offer both, and let the signer choose
+            ranked = [first, (other, dict(ranked).get(other, 0.0)), *(r for r in ranked[1:] if r[0] != other)]
         self.take = None  # joints from MediaPipe can't be compared with outline examples: never saved
         self.segment_id += 1
         self.accepted, self.added_at, self.message = None, None, ""
@@ -271,7 +275,7 @@ class Session:
                 1 - score,
                 score,
                 "good" if score >= threshold else "weak",
-                score >= threshold,
+                score >= threshold and label not in AMBIGUOUS,
                 "",
                 "ai",
                 self._entry_id(label.lower()),
@@ -282,6 +286,9 @@ class Session:
         ][:TOP]
         if ranked[0][0] == NOTHING:
             self.message = "Үсэг биш хөдөлгөөн байж магадгүй. Үсэг мөн бол доороос сонгоно уу."
+            return
+        if other is not None:
+            self.message = f"«{first[0]}» эсвэл «{other}» байж магадгүй. Зөвийг нь сонгоно уу."
             return
         if not self.matches[0].accepted:
             self.message = "Загвар эргэлзэж байна. Зөв үсгийг сонгоно уу."
@@ -458,6 +465,8 @@ class Session:
     def set_scope(self, scope: str) -> None:
         if scope in SCOPES or scope.startswith("topic:"):
             self.scope = scope
+            if self.reader is not None:
+                self.reader.segmenter.reset()  # a movement from before the change is not finished later
 
     def guided_start(self) -> None:
         """Step through the signs in scope: watch each one, sign it once, and it is saved."""

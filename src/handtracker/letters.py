@@ -31,6 +31,9 @@ LANDMARKER_URL = (
 )
 LANDMARKER_SHA256 = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
 
+# Russian letters that a Mongolian signer may mean differently, and what else to offer. Ө and Ү look like О
+# and Ц to the network, and the Mongolian Ъ and Ь turn the opposite way. These are never added unasked.
+AMBIGUOUS = {"О": "Ө", "Ц": "Ү", "Ъ": "Ь", "Ь": "Ъ"}
 STEPS = 32  # every movement is resampled to this many moments
 NOTHING = "no_event"  # the dataset's own name for clips without a letter
 CHANNELS = 65  # 21 joints x, y, z from the wrist, then the wrist's own path x, y
