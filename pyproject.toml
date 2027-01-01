@@ -7,7 +7,7 @@ name = "handtracker"
 version = "0.1.0"
 description = "Two-way Mongolian Sign Language studio built on classical computer vision, with an optional trained fingerspelling reader. Works offline."
 readme = "README.md"
-license = { text = "MIT" }
+license = { text = "MIT, except src/handtracker/letters.npz (share-alike, see docs/AI_MODEL.md)" }
 authors = [{ name = "tejuaee" }]
 requires-python = ">=3.10"
 keywords = ["mongolian-sign-language", "sign-language", "hand-tracking", "opencv", "computer-vision", "dynamic-time-warping", "offline"]
@@ -39,7 +39,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-ai = ["mediapipe>=0.10.21"]  # only for `handtracker studio --ai`
+ai = ["mediapipe>=1.5"]  # only for `studio --ai`; older ones may name left and right hands the other way
 dev = [
     "pytest>=7",
     "pytest-cov>=5",

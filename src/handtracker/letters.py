@@ -31,6 +31,9 @@ LANDMARKER_URL = (
 )
 LANDMARKER_SHA256 = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
 
+# Russian letters that a Mongolian signer may mean differently, and what else to offer. Ө and Ү look like О
+# and Ц to the network, and the Mongolian Ъ and Ь turn the opposite way. These are never added unasked.
+AMBIGUOUS = {"О": "Ө", "Ц": "Ү", "Ъ": "Ь", "Ь": "Ъ"}
 STEPS = 32  # every movement is resampled to this many moments
 NOTHING = "no_event"  # the dataset's own name for clips without a letter
 CHANNELS = 65  # 21 joints x, y, z from the wrist, then the wrist's own path x, y
@@ -42,13 +45,13 @@ class Observation:
 
     ts: int
     points: np.ndarray  # (21, 3)
-    left: bool  # the signer's left hand
+    right: bool  # the signer's right hand
 
 
 def features(seen: list[Observation]) -> np.ndarray:
     """(STEPS, CHANNELS) for one movement: free of position, size, speed and which hand was used."""
     points = np.stack([o.points for o in seen]).astype(np.float64)
-    if 2 * sum(o.left for o in seen) > len(seen):
+    if 2 * sum(o.right for o in seen) > len(seen):
         points[..., 0] *= -1
     ts = np.array([o.ts for o in seen], dtype=np.float64)
     moments = np.linspace(ts[0], ts[-1], STEPS)
@@ -132,7 +135,6 @@ class HandLandmarks:
         top = min(range(len(result.hand_landmarks)), key=lambda i: result.hand_landmarks[i][0].y)
         aspect = frame_bgr.shape[1] / frame_bgr.shape[0]
         points = np.array([[p.x * aspect, p.y, p.z * aspect] for p in result.hand_landmarks[top]])
-        # MediaPipe names hands as if the picture were mirrored.
         return Observation(ts, points, result.handedness[top][0].category_name == "Right")
 
     def close(self) -> None:

@@ -19,7 +19,8 @@ Hand-tracker can drive your keyboard, mouse and shell, so keep these in mind:
 - **Commands start disarmed.** Events are only logged until you press `C` or pass
   `--commands`.
 - **Saved data is plain data.** Examples and settings are JSON, and recorded gesture data is CSV or
-  NumPy arrays loaded without pickle, so opening them can't run code. There are no model files.
+  NumPy arrays loaded without pickle, so opening them can't run code. The weights of the
+  letter reader are loaded the same way, and MediaPipe's hand model is checked against a fixed SHA-256 before it is saved.
 - **The studio server is local.** `handtracker studio` binds to 127.0.0.1 and rejects
   requests whose `Host` header isn't the local address (DNS rebinding) or that lack the
   random per-run token embedded in the page (other websites). Actions must be JSON POSTs.

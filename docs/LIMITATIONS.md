@@ -1,5 +1,7 @@
 # What this can and can't do
 
+This page is about the app without AI. For the optional letter reader, see [AI_MODEL.md](AI_MODEL.md).
+
 The app used to rely on MediaPipe, a neural network trained on a large number of hand pictures. It now uses
 colour, contours and arithmetic. That makes it transparent, offline and repeatable. It also makes it
 **much less capable**, and this page says where.

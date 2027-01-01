@@ -774,7 +774,7 @@ class FakeReader:
     def __init__(self, *answers):
         self.answers = list(answers)
         self.model = SimpleNamespace(threshold=0.6)
-        self.segmenter = SimpleNamespace(capturing=False)
+        self.segmenter = SimpleNamespace(capturing=False, reset=lambda: None)
 
     def update(self, _frame, _ts):
         return self.answers.pop(0)
@@ -813,3 +813,17 @@ def test_letter_network_fixes_text_but_never_saves_examples(taught):
     assert taught.accepted is None
     assert taught.transcript.words == ["б", "ө"]
     assert len(taught.store) == examples
+
+
+@pytest.mark.parametrize(("read", "other"), [("О", "ө"), ("Ц", "ү"), ("Ъ", "ь"), ("Ь", "ъ")])
+def test_letters_that_differ_in_mongolian_are_asked_about(session, read, other):
+    session.reader, session.scope = (
+        FakeReader([(read, 0.9), ("А", 0.06), ("Ь" if read == "Ъ" else "Ъ", 0.04)]),
+        "letters",
+    )
+    session.read_letter(0, None)
+    assert session.transcript.words == []
+    assert session.accepted is None
+    assert [m.label for m in session.matches][:2] == [read.lower(), other]
+    session.apply({"action": "pick", "segment": session.segment_id, "index": 1})
+    assert session.transcript.words == [other]

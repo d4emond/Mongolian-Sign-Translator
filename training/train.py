@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from extract import load
 from torch import nn
 
 from handtracker.letters import CHANNELS, WEIGHTS, LetterModel, Observation, features
@@ -25,14 +26,6 @@ EPOCHS = 60
 WIDTH = 128
 DROPOUT = 0.3
 TARGET = 0.95  # letters above the threshold should be right this often, measured on held-out signers
-
-
-def load(path: Path) -> list[Observation]:
-    data = np.load(path)
-    return [
-        Observation(int(t), p, bool(s))
-        for t, p, s in zip(data["ts"], data["points"], data["left"], strict=True)
-    ]
 
 
 def distort(seen: list[Observation], rng: np.random.Generator) -> list[Observation]:
@@ -67,7 +60,7 @@ def distort(seen: list[Observation], rng: np.random.Generator) -> list[Observati
                     np.concatenate([points, ramp[::-1]]),
                     np.concatenate([ts, ts[-1] + step * np.arange(1, k + 1)]),
                 )
-    return [Observation(int(t), p, seen[0].left) for t, p in zip(ts, points, strict=True)]
+    return [Observation(int(t), p, seen[0].right) for t, p in zip(ts, points, strict=True)]
 
 
 def variants(job: tuple[list[Observation], int]) -> np.ndarray:
@@ -179,15 +172,16 @@ def main() -> None:
     # Tune and choose the threshold on signers the network has not seen.
     keep = ~tuning[train]
     net, mean, std = fit(x[keep], y[train][keep], len(labels), device)
-    save(args.out, net, mean, std, labels, 1.0)
+    trial = args.joints / "trial.weights.npz"  # never over the shipped weights: only --final writes those
+    save(trial, net, mean, std, labels, 1.0)
     rows_held = np.flatnonzero(tuning)
-    p = scores(LetterModel(args.out), [clips[i] for i in rows_held])
+    p = scores(LetterModel(trial), [clips[i] for i in rows_held])
+    trial.unlink()
     best, right = p.max(1), p.argmax(1) == y[rows_held]
     reached = [t for t in np.arange(0.2, 0.99, 0.01) if right[best >= t].mean() >= TARGET]
     threshold = float(reached[0]) if reached else 0.99
     report(f"held-out training signers ({len(held)} of {len(signers)})", p, y[rows_held], labels, threshold)
     if not args.final:
-        args.out.unlink()
         return
 
     net, mean, std = fit(x, y[train], len(labels), device)
