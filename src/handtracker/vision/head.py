@@ -44,7 +44,7 @@ def _row_width(mask: np.ndarray) -> tuple[float, float, int]:
     upper = np.arange(top, top + max(3, int(0.6 * (bottom - top + 1))))
     row = int(upper[np.argmax(widths[upper])])
     xs = np.flatnonzero(mask[row])
-    return float(np.percentile(widths[upper], 90)), float((xs[0] + xs[-1]) / 2), top
+    return float(np.percentile(widths[upper], 90)), (int(xs[0]) + int(xs[-1])) / 2, top
 
 
 def _eyes(gray: np.ndarray, e: _Ellipse) -> bool:
@@ -160,7 +160,7 @@ class HeadLocator:
         if not MIN_WIDTH * w <= width <= MAX_WIDTH * w:
             return None
         rows = np.flatnonzero(blob.any(axis=1))
-        height = float(rows[-1] - rows[0] + 1)
+        height = float(int(rows[-1]) - int(rows[0]) + 1)
         if height < 0.95 * width or rows[-1] >= h - 1:  # wider than tall, or an arm from below
             return None
         e = _Ellipse(x, top + width * ASPECT / 2, width, 0.0)
