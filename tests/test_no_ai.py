@@ -1,4 +1,4 @@
-"""The project must stay free of AI and machine learning, and the audit must be able to notice."""
+"""AI must stay inside the optional letter reader, and the audit must be able to notice if it doesn't."""
 
 import importlib.util
 import sys
@@ -23,7 +23,7 @@ def plant(root, name, content):
 # ---------------------------------------------------------------- the project itself
 
 
-def test_project_source_is_free_of_ai():
+def test_ai_stays_in_the_optional_reader():
     assert [str(finding) for finding in audit.scan(ROOT)] == []
 
 
@@ -113,7 +113,17 @@ def test_text_violations_are_found(tmp_path, name, content, expected):
 
 
 @pytest.mark.parametrize(
-    "name", ["hand.task", "face.tflite", "net.onnx", "clf.joblib", "clf.pkl", "w.pt", "models/signs.npz"]
+    "name",
+    [
+        "hand.task",
+        "face.tflite",
+        "net.onnx",
+        "clf.joblib",
+        "clf.pkl",
+        "w.pt",
+        "models/signs.npz",
+        "src/other.npz",
+    ],
 )
 def test_model_files_are_found(tmp_path, name):
     assert plant(tmp_path, name, "x")
@@ -142,6 +152,13 @@ def test_cascade_xml_is_found_and_other_xml_is_not(tmp_path):
 )
 def test_no_false_alarms(tmp_path, name, content):
     assert plant(tmp_path, name, content) == []
+
+
+def test_optional_reader_may_use_only_what_is_listed(tmp_path):
+    reader = "src/handtracker/letters.py"
+    assert plant(tmp_path, reader, "def f():\n    import mediapipe\n") == []
+    assert "imports torch" in plant(tmp_path, reader, "import torch\n")[0]
+    assert "imports mediapipe" in plant(tmp_path, "src/handtracker/hand.py", "import mediapipe\n")[0]
 
 
 def test_ignored_folders_are_skipped_outside_git(tmp_path):

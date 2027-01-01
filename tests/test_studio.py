@@ -763,3 +763,53 @@ def test_command_line_runs_a_video(taught, monkeypatch, tmp_path, capsys):
     for removed in ("--model", "--face-model", "--sign-model", "--lexicon", "--tracks"):
         with pytest.raises(SystemExit):
             studio_app.main([removed, "x"])
+
+
+# ---------------------------------------------------------------- the optional letter network
+
+
+class FakeReader:
+    """Answers with scripted rankings instead of running a network."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.model = SimpleNamespace(threshold=0.6)
+        self.segmenter = SimpleNamespace(capturing=False)
+
+    def update(self, _frame, _ts):
+        return self.answers.pop(0)
+
+
+def test_letter_network_answers_only_in_the_letters_scope(taught):
+    taught.reader = FakeReader()
+    assert not taught.reading
+    taught.apply({"action": "scope", "value": "letters"})
+    assert taught.reading
+    assert state(taught)["recognition"]["ai"]
+    taught.apply({"action": "record", "label": "нэг"})
+    assert not taught.reading  # recording an example still uses the outline
+
+
+def test_letter_network_fixes_text_but_never_saves_examples(taught):
+    sure = [("А", 0.8), ("Б", 0.1), ("no_event", 0.1)]
+    unsure = [("Б", 0.4), ("А", 0.3), ("no_event", 0.3)]
+    nothing = [("no_event", 0.9), ("А", 0.1)]
+    taught.reader, taught.scope = FakeReader(None, sure, unsure, nothing), "letters"
+    examples = len(taught.store)
+    for ts in (0, 33):
+        taught.read_letter(ts, None)
+    assert taught.transcript.words == ["а"]
+    assert [m["label"] for m in state(taught)["recognition"]["matches"]] == ["а", "б"]
+    taught.apply({"action": "pick", "segment": taught.segment_id, "index": 1})
+    assert taught.transcript.words == ["б"]  # replaced, not added
+
+    taught.read_letter(66, None)
+    assert taught.accepted is None
+    assert taught.transcript.words == ["б"]
+    taught.apply({"action": "correct", "segment": taught.segment_id, "label": "ө"})
+    assert taught.transcript.words == ["б", "ө"]
+
+    taught.read_letter(99, None)
+    assert taught.accepted is None
+    assert taught.transcript.words == ["б", "ө"]
+    assert len(taught.store) == examples
