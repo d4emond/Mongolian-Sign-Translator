@@ -3,9 +3,12 @@
 **English** · [Монгол](README.mn.md)
 
 A two-way helper between Mongolian Sign Language (MSL) and written Mongolian. It runs on your own
-computer and contains **no AI and no machine learning**: no neural networks, no trained detectors, no
-cloud services. Hands are found with classical image processing in OpenCV, and signs are recognized by
-measuring how far your movement is from examples **you** recorded.
+computer and uses no cloud services. Hands are found with classical image processing in OpenCV, and signs are
+recognized by measuring how far your movement is from examples **you** recorded.
+
+An **optional AI letter reader** (`studio --ai`) recognizes fingerspelled letters without any examples. It was
+trained on the Russian manual alphabet and read 29 of 35 Mongolian letter videos correctly. It can't
+recognize Ө and Ү. See [docs/AI_MODEL.md](docs/AI_MODEL.md).
 
 - **Sign → Mongolian.** The camera follows up to two hands and compares each finished movement with your
   saved examples. It shows the five closest signs, and you can correct it.
@@ -15,8 +18,7 @@ measuring how far your movement is from examples **you** recorded.
 
 ## Read this first: what it can and can't recognize
 
-- **It recognizes nothing until you record examples.** There is no built-in sign knowledge. Record a few
-  signs, and it can tell those signs apart.
+- **It recognizes nothing until you record examples**, except letters with `--ai`. Record a few signs, and it can tell those signs apart.
 - **It has not been tested on the dictionary's signs.** mnsl.mn is used to look up and play signs. That
   does not mean the camera can recognize them.
 - **It compares outlines, not anatomy.** Finger positions are estimated from the hand's silhouette. Signs
@@ -66,7 +68,7 @@ handtracker studio
 ```
 
 The first run creates `.venv`, installs the packages and opens `http://127.0.0.1:8765/`. No model is
-downloaded, because there is none. The commands below are written as `handtracker …`; without an activated
+downloaded unless you use `--ai`. The commands below are written as `handtracker …`; without an activated
 environment on Windows, use `.\.venv\Scripts\python.exe -m handtracker …` instead.
 
 ## The studio
@@ -132,10 +134,11 @@ Changes apply immediately and are saved in `data/settings.json`.
 ## Working offline
 
 Recognition, hand tracking, your examples, text lookup, number composition and fingerspelling need no
-Internet connection. Only two things use the network, both optional:
+Internet connection. Only these use the network, all optional:
 
 - downloading the dictionary listing (titles and links) from mnsl.mn, once;
-- streaming dictionary videos from mnsl.mn.
+- streaming dictionary videos from mnsl.mn;
+- downloading MediaPipe's hand model, once, the first time you use `--ai`.
 
 Turn on **Офлайн горим** or start with `--offline`, and nothing is requested from the Internet. If you
 have permission to keep a dictionary video, save it as `data/mnsl/videos/<entry id>.mp4` and the studio
@@ -149,7 +152,7 @@ shown. There is no speech input: type instead.
 
 | Command | What it does |
 |---|---|
-| `handtracker studio` | The browser studio. `--camera 1`, `--port 0`, `--no-browser`, `--offline`, `--video clip.mp4` |
+| `handtracker studio` | The browser studio. `--camera 1`, `--port 0`, `--no-browser`, `--offline`, `--video clip.mp4`, `--ai` |
 | `handtracker sign` | The same recognizer in a plain desktop window |
 | `handtracker templates list` | Your saved examples. Also `delete`, `compare` and `eval` |
 | `handtracker dictionary update` | Refresh the mnsl.mn listing. Also `translate` and `search` |
@@ -224,8 +227,8 @@ On Windows, run `mingw32-make check` from Git Bash, or run the same tools direct
 
 Tests draw synthetic hands and use fixed timestamps, so they need no camera, network or graphics card.
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the parts fit together and why.
-`scripts/audit_no_ai.py` fails if an AI or machine-learning package, model file, learned OpenCV function
-or cloud service appears in the project, its dependencies or its running process.
+`scripts/audit_no_ai.py` fails if AI appears anywhere outside the optional letter reader, or if a cloud
+service appears at all.
 
 ## Coming from an earlier version
 
@@ -236,6 +239,9 @@ examples again. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Credits and license
 
+- The letter reader was trained on [Bukva](https://github.com/ai-forever/bukva). Its weights
+  (`src/handtracker/letters.npz`) have their own share-alike license: see
+  [docs/AI_MODEL.md](docs/AI_MODEL.md#license-of-the-weights).
 - This project started from [tejuaee/Hand-tracker](https://github.com/tejuaee/Hand-tracker) at commit
   `6751036d34bdf24b4f65f92e5bffb16b7f852ba9`. The gesture controller, camera code and hand drawing come
   from there. The original copyright notice is in [LICENSE](LICENSE) (MIT).

@@ -30,7 +30,7 @@ format:
 typecheck:
 	$(PY) -m mypy
 
-audit:              ## fail if any AI/ML package, model file, cloud call or learned OpenCV API is present
+audit:              ## fail if AI is used outside the optional letter reader, or any cloud call is present
 	$(PY) scripts/audit_no_ai.py
 
 check: lint typecheck audit test

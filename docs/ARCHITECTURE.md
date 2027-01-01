@@ -1,8 +1,9 @@
 # Architecture
 
 The app turns camera frames into measurements and compares them with examples you recorded. Every step is
-fixed image processing or arithmetic, so the same frames always give the same result. Nothing is
-trained, and no model file exists.
+fixed image processing or arithmetic, so the same frames always give the same result. Nothing here is
+trained. The one exception is the optional letter reader, which replaces these steps while it is active: see
+[AI_MODEL.md](AI_MODEL.md).
 
 ```mermaid
 flowchart LR
@@ -122,9 +123,11 @@ traced frame by frame when a match looks wrong.
 **Why are the videos not used as examples?** The dictionary gives no permission for that, and one recording
 by another person in another setting is a poor reference for this method.
 
-## Proof that no AI is used
+## Proof that AI stays optional
 
 `python scripts/audit_no_ai.py` (or `make audit`, also run by CI and by the tests) checks:
+
+(The files of the optional letter reader are listed in `OPTIONAL_AI`, with what each may use.)
 
 - the source, for AI and machine-learning packages, OpenCV's learned functions, cloud services, browser speech
   recognition, microphone use and outside fonts or scripts;
