@@ -19,3 +19,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+Exception: src/handtracker/letters.npz is not covered by the license above. It is
+derived from the Bukva dataset (https://github.com/ai-forever/bukva) and shared under
+that dataset's share-alike license:
+https://github.com/ai-forever/bukva/blob/main/license/en_us.pdf
+See docs/AI_MODEL.md.

@@ -6,6 +6,20 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Optional AI letter reader
+
+**Added**
+- `handtracker studio --ai` reads fingerspelled letters with MediaPipe and a small network trained on the
+  Russian dataset Bukva. Measured results and limits are in [docs/AI_MODEL.md](docs/AI_MODEL.md). Ө and Ү are
+  not recognized.
+- `training/`: scripts to extract hand joints, train and test.
+
+**Changed**
+- `scripts/audit_no_ai.py` now allows AI in the letter reader's files only. Without `--ai` the app still uses none.
+
+**Fixed**
+- `make check` no longer stops at four type errors with current numpy.
+
 ### AI and machine learning removed
 
 The app no longer contains or downloads any trained model, and it uses no cloud service. This changes how
