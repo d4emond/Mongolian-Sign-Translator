@@ -89,7 +89,7 @@ def clean(mask: np.ndarray, kernel: int) -> np.ndarray:
     if tree is None:
         return np.asarray(mask)
     for i, (_next, _prev, _child, parent) in enumerate(np.asarray(tree).reshape(-1, 4)):
-        if parent >= 0 and cv2.contourArea(contours[i]) < SMALL_HOLE * cv2.contourArea(contours[parent]):
+        if parent >= 0 and cv2.contourArea(contours[i]) < SMALL_HOLE * cv2.contourArea(contours[int(parent)]):
             cv2.drawContours(mask, contours, i, 255, -1)
     return np.asarray(mask)
 
