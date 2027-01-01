@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that this project contains no AI or machine learning. Standard library only.
+"""Check that AI stays inside the optional letter reader (`studio --ai`). Standard library only.
 
     python scripts/audit_no_ai.py                 # everything
     python scripts/audit_no_ai.py --source-only   # skip the installed packages and the import check
@@ -20,6 +20,9 @@ It fails (exit code 1, one `file:line` per finding) on:
 
 Deliberately not scanned for names: documentation (*.md, LICENSE), which explains what was removed, plus
 this script and its test, which have to name what they look for. Their imports are still checked.
+
+OPTIONAL_AI lists the few files that may use AI, and exactly what each may use. The app never imports
+those packages unless it is started with --ai, which check 7 proves.
 """
 
 from __future__ import annotations
@@ -38,6 +41,13 @@ from typing import TypeGuard
 
 ROOT = Path(__file__).resolve().parents[1]
 SELF = {"scripts/audit_no_ai.py", "tests/test_no_ai.py"}
+# The opt-in letter reader: file -> the end of each finding that is expected there.
+OPTIONAL_AI = {
+    "src/handtracker/letters.py": ("imports mediapipe", "links storage.googleapis.com"),
+    "src/handtracker/letters.npz": ("stored model arrays",),
+    "training/train.py": ("imports torch",),
+    "pyproject.toml": ("names the package mediapipe",),  # the [ai] extra; `dependencies` is checked apart
+}
 
 # Import names (dotted prefixes count) and distribution names, compared with - and _ treated alike.
 PROHIBITED = {
@@ -285,7 +295,7 @@ def check_model_file(root: Path, file: Path) -> Iterator[Finding]:
     suffix = file.suffix.lower()
     if suffix in MODEL_SUFFIXES:
         yield Finding(path, 0, f"trained-model file ({suffix})")
-    elif suffix in {".npz", ".npy"} and "models" in file.relative_to(root).parts:
+    elif suffix in {".npz", ".npy"}:
         yield Finding(path, 0, "stored model arrays")
     elif suffix == ".xml":
         with file.open("rb") as handle:
@@ -309,7 +319,7 @@ def scan(root: Path = ROOT) -> list[Finding]:
             findings += check_python(path, file.read_text(encoding="utf-8"), urls=urls)
         elif suffix in CONFIG_SUFFIXES | PAGE_SUFFIXES or file.name in {"Makefile", "Dockerfile", "Pipfile"}:
             findings += check_text(path, file.read_text(encoding="utf-8", errors="replace"), suffix)
-    return findings
+    return [f for f in findings if not f.message.endswith(OPTIONAL_AI.get(f.path, ()))]
 
 
 # ---------------------------------------------------------------- installed packages
@@ -424,7 +434,7 @@ def _check_installed(root: Path) -> list[str]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Fail if the project contains AI or machine learning.")
+    parser = argparse.ArgumentParser(description="Fail if AI is used outside the optional letter reader.")
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--source-only", action="store_true", help="only scan the project's files")
     args = parser.parse_args(argv)
@@ -443,7 +453,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         for problem in problems:
             print(f"  {problem}")
         return 1
-    print("\nPASS: no AI or machine-learning package, model file, learned OpenCV API or cloud service found.")
+    print("\nPASS: no AI outside the optional letter reader, no learned OpenCV API and no cloud service.")
     return 0
 
 
