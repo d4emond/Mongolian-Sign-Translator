@@ -29,7 +29,7 @@ def _upright(hand: Hand, aspect: float, mirror: bool) -> Callable[[np.ndarray], 
     """The transform from image coords to the upright unit box that holds the whole rig."""
 
     def flat(points: np.ndarray) -> np.ndarray:
-        xy = np.asarray(points, dtype=np.float64)[:, :2] * [aspect, 1.0]
+        xy: np.ndarray = np.asarray(points, dtype=np.float64)[:, :2] * [aspect, 1.0]
         if mirror:
             xy[:, 0] = aspect - xy[:, 0]
         return xy

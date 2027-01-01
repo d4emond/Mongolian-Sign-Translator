@@ -29,6 +29,7 @@ from ..config import Config
 from ..detector import HandDetector
 from ..hand import mirror_hand
 from ..layout import hand_layout
+from ..letters import NOTHING, HandLandmarks, LetterReader, landmarker_file
 from ..pipeline import FrameResult, Pipeline
 from ..recognition import features
 from ..recognition.matcher import Match, Matcher
@@ -134,6 +135,7 @@ class Session:
     hub: Hub
     settings: StudioSettings = field(default_factory=StudioSettings)
     forced_offline: bool = False  # started with --offline: the page can't turn it off
+    reader: LetterReader | None = None  # started with --ai: reads letters in the "letters" scope
     start: Callable[[Callable[[], None]], None] = lambda task: _background(task)
 
     transcript: Transcript = field(default_factory=Transcript)
@@ -203,6 +205,10 @@ class Session:
         if segment is not None:
             with self.lock:
                 self._finish(segment)
+        ranked = self.reader.flush() if self.reader is not None and self.reading else None
+        if ranked is not None:
+            with self.lock:
+                self._show_letters(ranked)
 
     def _finish(self, segment: Segment) -> None:
         """A movement has ended: save it if recording, otherwise find the closest examples."""
@@ -239,6 +245,50 @@ class Session:
         self.accepted = best.label
         if self.settings.auto_add:
             self._put_word(best.label)
+
+    @property
+    def reading(self) -> bool:
+        """The letter network answers now, instead of the comparison with saved examples."""
+        return self.reader is not None and self.scope == "letters" and not self.armed and not self.guided
+
+    def read_letter(self, ts: int, frame: np.ndarray) -> None:
+        """`reading` counterpart of `step`'s recognition, for one unmirrored frame."""
+        assert self.reader is not None
+        ranked = self.reader.update(frame, ts)
+        if ranked is not None:
+            with self.lock:
+                self._show_letters(ranked)
+
+    def _show_letters(self, ranked: list[tuple[str, float]]) -> None:
+        assert self.reader is not None
+        threshold = self.reader.model.threshold
+        self.take = None  # joints from MediaPipe can't be compared with outline examples: never saved
+        self.segment_id += 1
+        self.accepted, self.added_at, self.message = None, None, ""
+        self.matches = [
+            Match(
+                label.lower(),
+                1 - score,
+                score,
+                "good" if score >= threshold else "weak",
+                score >= threshold,
+                "",
+                "ai",
+                self._entry_id(label.lower()),
+                0,
+            )
+            for label, score in ranked[: TOP + 1]
+            if label != NOTHING
+        ][:TOP]
+        if ranked[0][0] == NOTHING:
+            self.message = "Үсэг биш хөдөлгөөн байж магадгүй. Үсэг мөн бол доороос сонгоно уу."
+            return
+        if not self.matches[0].accepted:
+            self.message = "Загвар эргэлзэж байна. Зөв үсгийг сонгоно уу."
+            return
+        self.accepted = self.matches[0].label
+        if self.settings.auto_add:
+            self._put_word(self.accepted)
 
     # -- text --
 
@@ -300,14 +350,16 @@ class Session:
         return found[0].id if found else None
 
     def _is_current(self, segment_id: Any) -> bool:
-        return self.take is not None and segment_id == self.segment_id
+        """True for the movement on screen. One read by the letter network has matches but no take."""
+        return (self.take is not None or bool(self.matches)) and segment_id == self.segment_id
 
     def pick(self, segment_id: Any, index: Any) -> None:
         """The user confirmed one of the closest matches."""
         if self._is_current(segment_id) and isinstance(index, int) and 0 <= index < len(self.matches):
             choice = self.matches[index]
             self._put_word(choice.label)
-            self.message = self._save_as(choice.label, choice.entry_id, "correction")
+            if self.take is not None:
+                self.message = self._save_as(choice.label, choice.entry_id, "correction")
 
     def correct(self, segment_id: Any, label: Any, entry_id: Any) -> None:
         """The user said which sign it was: fix the text and keep the movement as its example."""
@@ -320,7 +372,8 @@ class Session:
             return
         known = isinstance(entry_id, int) and not isinstance(entry_id, bool)
         self._put_word(word)
-        self.message = self._save_as(word, entry_id if known else None, "correction")
+        if self.take is not None:
+            self.message = self._save_as(word, entry_id if known else None, "correction")
 
     def delete_template(self, template_id: Any) -> None:
         template = self.store.get(str(template_id))
@@ -653,7 +706,12 @@ class Session:
             "words": list(self.transcript.words),
             "epoch": self.epoch,
             "recognition": {
-                "capturing": self.segmenter.capturing,
+                "capturing": (
+                    self.reader.segmenter.capturing
+                    if self.reader is not None and self.reading
+                    else self.segmenter.capturing
+                ),
+                "ai": self.reading,
                 "segment": self.segment_id,
                 "matches": [m.to_json() for m in self.matches],
                 "accepted": self.accepted,
@@ -859,9 +917,14 @@ def loop(session: Session, feed: CameraFeed, pipeline: Pipeline, renderer: Rende
         seen += 1
         aspect = frame.shape[1] / frame.shape[0]
         session.frame = frame
-        result = pipeline.process(frame, ts)
+        reader = session.reader if session.reading else None
+        result = pipeline.process(frame, ts) if reader is None else FrameResult(ts, [], {})
         session.step(ts, result, aspect)
+        if reader is not None:
+            session.read_letter(ts, frame)
         annotated = render(frame, result, session.settings.mirror, renderer, session.settings.show_mask)
+        if reader is not None:
+            reader.draw(annotated, session.settings.mirror)
         ok, jpeg = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
         hub.publish(jpeg.tobytes() if ok else None, session.state(result, aspect))
         if feed.video is not None:
@@ -883,6 +946,13 @@ def run(args: argparse.Namespace) -> int:
     hub = Hub(secrets.token_urlsafe(18))
     session = Session(paths, hub, settings, forced_offline=args.offline)
     load_dictionary(session)
+    if args.ai:
+        try:
+            model = landmarker_file(args.data / "models" / "hand_landmarker.task", session.offline)
+            session.reader = LetterReader(HandLandmarks(model))
+        except ImportError as exc:
+            raise ValueError('--ai needs MediaPipe: python -m pip install -e ".[ai]"') from exc
+        session.scope = "letters"
 
     cfg = Config(classifier="rules", segmentation=settings.segmentation())
     feed = CameraFeed(cfg, args.video)
@@ -911,6 +981,8 @@ def run(args: argparse.Namespace) -> int:
             seen = loop(session, feed, pipeline, renderer)
         finally:
             pipeline.close()
+            if session.reader is not None:
+                session.reader.landmarks.close()
     except KeyboardInterrupt:
         pass
     finally:
@@ -928,7 +1000,8 @@ def main(argv: Sequence[str]) -> int:
     p = argparse.ArgumentParser(
         prog="handtracker studio",
         description="Two-way Mongolian Sign Language studio in your browser: signs compared with your "
-        "own recorded examples -> Mongolian text, Mongolian text -> mnsl.mn sign videos. No AI models.",
+        "own recorded examples -> Mongolian text, Mongolian text -> mnsl.mn sign videos. "
+        "Uses no AI unless started with --ai.",
     )
     p.add_argument("--camera", type=int, help="camera number (default: the one saved in the settings)")
     p.add_argument("--video", type=Path, help="local video file instead of the camera")
@@ -936,6 +1009,11 @@ def main(argv: Sequence[str]) -> int:
     p.add_argument("--no-browser", action="store_true", help="don't open the page automatically")
     p.add_argument("--no-mirror", action="store_true")
     p.add_argument("--offline", action="store_true", help="never contact mnsl.mn")
+    p.add_argument(
+        "--ai",
+        action="store_true",
+        help="read fingerspelled letters with the trained network (see docs/AI_MODEL.md)",
+    )
     p.add_argument("--data", type=Path, default=Path("data"), help="folder for everything the studio saves")
     p.add_argument("--dictionary", type=Path, help="dictionary listing (default: DATA/mnsl/index.json)")
     p.add_argument("--templates", type=Path, help="your recorded examples (default: DATA/templates)")

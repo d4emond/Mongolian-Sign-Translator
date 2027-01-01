@@ -35,6 +35,8 @@ const STR = {
     openBank: "Жишээний сан нээх",
     accepted: "багтсан", tooFar: "хэт хол",
     distance: (d) => `зай ${d}`, similarity: (p) => `төстэй байдал ${p}%`,
+    pickHintAi: "Зөв бол дарж текстэд оруулна.", correctHintAi: "Зөв үсгийг хайж сонгоход текстэд орно.",
+    resultAi: "Загвар эргэлзэж байна. Зөвийг нь сонгоно уу.", aiScore: (p) => `загварын оноо ${p}%`,
     pickHint: "Зөв бол дарж текстэд оруулна. Хөдөлгөөн тань жишээ болж хадгалагдана.",
     showSign: "Дохиог үзэх",
     correctTitle: "Өөр дохио байсан уу?",
@@ -146,6 +148,8 @@ const STR = {
     openBank: "Open Examples",
     accepted: "within", tooFar: "too far",
     distance: (d) => `distance ${d}`, similarity: (p) => `similarity ${p}%`,
+    pickHintAi: "If it’s right, click to add it to the text.", correctHintAi: "Search for the right letter. It goes into the text.",
+    resultAi: "The network is unsure. Pick the right one.", aiScore: (p) => `network score ${p}%`,
     pickHint: "If it’s right, click to add it to the text. Your movement is saved as an example.",
     showSign: "Watch the sign",
     correctTitle: "Was it a different sign?",
@@ -895,13 +899,13 @@ function makeCombo(input, list, { onPick, allowNew }) {
 let correctedNote = "";
 
 function renderMatches(rec) {
-  const empty = !rec.templates;
+  const empty = !rec.templates && !rec.ai;
   $("#no-templates").hidden = !empty;
   const message = $("#recognition-message");
   setText(message, rec.message || "");
   const correct = $("#correct-input");
   correct.disabled = !rec.segment;
-  setText($("#correct-hint"), !rec.segment ? t("correctWait") : correctedNote || t("correctHint"));
+  setText($("#correct-hint"), !rec.segment ? t("correctWait") : correctedNote || t(rec.ai ? "correctHintAi" : "correctHint"));
 
   if (!changed("matches", [rec.segment, rec.matches, rec.accepted, rec.added, empty])) return;
   const best = rec.matches[0];
@@ -910,7 +914,7 @@ function renderMatches(rec) {
     if (rec.accepted) result = t(rec.added ? "resultAdded" : "resultAccepted")(signName(rec.accepted));
     else if (!best) result = t("resultEmpty");
     else if (best.label === BACKGROUND && best.accepted) result = t("resultBackground");
-    else result = best.accepted ? t("resultTie") : t("resultFar");
+    else result = rec.ai ? t("resultAi") : best.accepted ? t("resultTie") : t("resultFar");
   }
   $("#match-result").textContent = result;
   $("#match-result").classList.toggle("ok", Boolean(rec.accepted));
@@ -919,14 +923,16 @@ function renderMatches(rec) {
     const li = el("li", `match ${m.accepted ? "within" : "far"}`);
     const pick = el("button", "match-pick");
     pick.type = "button";
-    pick.title = t("pickHint");
+    const ai = m.session === "ai";  // read by the letter network: a score, and nothing is saved
+    pick.title = t(ai ? "pickHintAi" : "pickHint");
     pick.disabled = m.label === BACKGROUND;
     const bar = el("span", "bar");
     const fill = el("span");
     fill.style.width = `${percent(m.similarity)}%`;
     bar.append(fill);
     const facts = el("span", "facts");
-    facts.append(bar, el("span", "", t("similarity")(percent(m.similarity))), el("span", "", t("distance")(dist(m.distance))));
+    facts.append(bar, el("span", "", t(ai ? "aiScore" : "similarity")(percent(m.similarity))));
+    if (!ai) facts.append(el("span", "", t("distance")(dist(m.distance))));
     pick.append(el("span", "rank", String(i + 1)), el("span", "word", signName(m.label)), el("span", "badge", t(m.accepted ? "accepted" : "tooFar")), facts);
     pick.addEventListener("click", () => { correctedNote = ""; act("pick", { segment: rec.segment, index: i }); });
     li.append(pick);
