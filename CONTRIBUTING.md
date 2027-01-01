@@ -13,16 +13,17 @@ pre-commit install --hook-type pre-commit --hook-type commit-msg
 On Windows, create the environment with `py -3 -m venv .venv`, activate it with
 `.\.venv\Scripts\Activate.ps1`, and run the same `pip` and `pre-commit` commands.
 
-## The one rule: no AI
+## The one rule: AI stays optional
 
-This project deliberately contains no artificial intelligence or machine learning, at runtime or in its
-tools. Please don't add any, including parts that are easy to miss:
+The app must work fully without artificial intelligence. AI is allowed only in the letter reader
+(`src/handtracker/letters.py`, `training/`), which runs only with `studio --ai`. Please don't add any elsewhere,
+including parts that are easy to miss:
 
 - trained models of any kind, including OpenCV's Haar cascades, HOG people detector and `cv2.dnn`;
 - fitted statistics: `cv2.ml`, k-means, and the MOG2 and KNN background models;
 - cloud speech, translation or vision services, and the browser's speech recognition.
 
-`make audit` checks this. Call results *distance*, *similarity* or *match quality*, never confidence,
+`make audit` checks this against `OPTIONAL_AI` in `scripts/audit_no_ai.py`. Call results *distance*, *similarity* or *match quality*, never confidence,
 probability or accuracy. If you state how well something works, say how it was measured.
 
 ## Before you open a PR

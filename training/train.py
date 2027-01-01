@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from extract import load
 from torch import nn
 
 from handtracker.letters import CHANNELS, WEIGHTS, LetterModel, Observation, features
@@ -25,14 +26,6 @@ EPOCHS = 60
 WIDTH = 128
 DROPOUT = 0.3
 TARGET = 0.95  # letters above the threshold should be right this often, measured on held-out signers
-
-
-def load(path: Path) -> list[Observation]:
-    data = np.load(path)
-    return [
-        Observation(int(t), p, bool(s))
-        for t, p, s in zip(data["ts"], data["points"], data["left"], strict=True)
-    ]
 
 
 def distort(seen: list[Observation], rng: np.random.Generator) -> list[Observation]:
@@ -67,7 +60,7 @@ def distort(seen: list[Observation], rng: np.random.Generator) -> list[Observati
                     np.concatenate([points, ramp[::-1]]),
                     np.concatenate([ts, ts[-1] + step * np.arange(1, k + 1)]),
                 )
-    return [Observation(int(t), p, seen[0].left) for t, p in zip(ts, points, strict=True)]
+    return [Observation(int(t), p, seen[0].right) for t, p in zip(ts, points, strict=True)]
 
 
 def variants(job: tuple[list[Observation], int]) -> np.ndarray:

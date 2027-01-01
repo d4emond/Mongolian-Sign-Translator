@@ -10,12 +10,12 @@ from handtracker import letters
 from handtracker.letters import CHANNELS, STEPS, LetterModel, LetterReader, Observation, features
 
 
-def movement(n=20, scale=1.0, shift=(0.0, 0.0), left=False, step=33):
+def movement(n=20, scale=1.0, shift=(0.0, 0.0), right=True, step=33):
     hand = np.asarray(make_hand(None))
     out = []
     for i in range(n):
         points = hand * scale + [0.1 * scale * i / (n - 1) + shift[0], shift[1], 0]
-        out.append(Observation(i * step, points * ([-1, 1, 1] if left else 1), left))
+        out.append(Observation(i * step, points * (1 if right else [-1, 1, 1]), right))
     return out
 
 
@@ -24,7 +24,7 @@ def test_features_ignore_place_size_speed_and_hand():
     assert plain.shape == (STEPS, CHANNELS)
     for other in (
         movement(scale=2.5, shift=(0.3, 0.2)),
-        movement(left=True),
+        movement(right=False),
         movement(step=50),
         movement(n=39, step=16.5),
     ):

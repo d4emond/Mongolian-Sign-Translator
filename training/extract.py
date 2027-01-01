@@ -3,6 +3,7 @@
 python training/extract.py VIDEO_FOLDER OUTPUT_FOLDER
 """
 
+import os
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -10,9 +11,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from handtracker.letters import HandLandmarks, landmarker_file
+from handtracker.letters import HandLandmarks, Observation, landmarker_file
 
-WORKERS = 8
+WORKERS = max(1, (os.cpu_count() or 4) - 3)
 
 
 def extract(video: Path, out: Path) -> None:
@@ -39,9 +40,17 @@ def extract(video: Path, out: Path) -> None:
         target,
         ts=np.array([o.ts for o in seen]),
         points=np.array([o.points for o in seen], dtype=np.float32).reshape(-1, 21, 3),
-        left=np.array([o.left for o in seen], dtype=bool),
+        right=np.array([o.right for o in seen], dtype=bool),
         duration=count * step,
     )
+
+
+def load(path: Path) -> list[Observation]:
+    data = np.load(path)
+    return [
+        Observation(int(t), p, bool(s))
+        for t, p, s in zip(data["ts"], data["points"], data["right"], strict=True)
+    ]
 
 
 if __name__ == "__main__":
